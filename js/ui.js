@@ -281,7 +281,10 @@ function exitTutorialBattle() {
   if (hintEl) hintEl.style.display = 'none';
   document.getElementById('tutBackToMenu').classList.add('hidden');
   document.getElementById('victoryModal').classList.add('hidden');
+  document.getElementById('setup').classList.remove('hidden');
   document.getElementById('tutorial').classList.remove('hidden');
+  renderTutorialNav();
+  renderTutorialContent();
   game.isTutorial = false;
   game.units = [];
   game.over = false; game.busy = false;

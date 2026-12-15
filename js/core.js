@@ -131,19 +131,12 @@ function setupNormalWalls() {
 
 function terrainName(t) { return ['空地','道路'][t] || '空地'; }
 
-function getConcealment(u) {
+function getCncBase(u) {
   if (u.isObserver) return 0.85;
   if (u.role === 'marksman') return 0.85;
   if (u.isMG || u.role === 'mg') return 0.35;
   if (u.isRocket || u.team === 'rpg') return 0.50;
   return 0.60;
-}
-function getDetection(u) {
-  if (u.isObserver) return 0.75;
-  if (u.role === 'marksman') return 0.75;
-  if (u.isMG || u.role === 'mg') return 0.40;
-  if (u.isRocket || u.team === 'rpg') return 0.45;
-  return 0.50;
 }
 function getMGSConeCells(vertexCol, vertexRow, side) {
   const A = offsetToAxial(vertexCol, vertexRow);
@@ -256,8 +249,6 @@ class Unit {
     this.armorVehicle = this.armorVehicles[0] || 'BTR-82A';
     this.canCallArmor = this.armorVehicles.length > 0;
     this.resolvedArmorSupport = {};
-    this.concealment = getConcealment(this);
-    this.detection = getDetection(this);
     this.isConcealed = true;
     this.detectState = 'hidden';             // hidden | suspected | identified
     this.turnStart = { col: col, row: row }; // 本回合起点，用于计算机动损失
@@ -397,7 +388,7 @@ class Unit {
     else if (w.indexOf('3×') >= 0) v += 0.08;
     return Math.min(1, v);
   }
-  get cncBase() { return this.concealment; }
+  get cncBase() { return getCncBase(this); }
   get cncCover() {
     if (unitHasAnyWall(this)) return CNC_COVER_WALL;
     const t = TERRAIN[this.col] ? TERRAIN[this.col][this.row] : 0;
@@ -460,7 +451,7 @@ function exposureChance(u) {
   const D = exposurePressure(u);
   const H = u.cnc;
   // 乘法式：侦察压力 × 未被隐蔽抵消的部分。比"差值式"在小距离上衰减更缓，
-  // 也更贴近旧版 dc = detection × (1-concealment) × distFactor 的手感。
+  // 数值量级与旧版接近。
   const P = Math.max(EXPOSURE_FLOOR, Math.min(EXPOSURE_CEIL, EXPOSURE_SLOPE * D * (1 - H)));
   return { D, H, P };
 }
@@ -580,7 +571,7 @@ function checkDMRLock() {
     if (u.role !== 'marksman' || u.isAutoDMR) continue;
     if (u.dmrCooldown > 0) u.dmrCooldown--;
     if (!u.dmrLocked) continue;
-    const effConceal = u.concealment * DMR_LOCK_CONCEAL_MULT;
+    const effConceal = u.cnc * DMR_LOCK_CONCEAL_MULT;
     let maxDetect = 0;
     for (const e of game.units) {
       if (!e.alive || e.side === u.side) continue;
@@ -592,7 +583,7 @@ function checkDMRLock() {
       else if (d <= 8) distFactor = 0.45;
       else if (d <= 12) distFactor = 0.2;
       else distFactor = 0.05;
-      const dc = e.detection * (1 - effConceal) * distFactor;
+      const dc = e.rcs * RECON_SCALE * (1 - effConceal) * distFactor;
       if (dc > maxDetect) maxDetect = dc;
     }
     if (Math.random() >= maxDetect) {
@@ -1027,7 +1018,6 @@ function takeOverPlatform(unit, platform) {
   }
   unit.isOperatingHeavy = true;
   unit.hasMoved = true; unit.hasFired = true;
-  unit.concealment = getConcealment(unit);
   platform.available = false; exposeUnit(unit);
   log(`<span style="color:#f59e0b;font-weight:700;">▢ ${unit.name} 接管 ${platform.weapon}</span>`);
   return true;

@@ -211,7 +211,7 @@ function aiTurn() {
       uniq.sort((a, b) => a.d - b.d);
       if (uniq.length > 0 && !u.hasFired) {
         const top = uniq[0];
-        let probeChance = decoyTrust * u.detection * (1 - top.d / BLIND_FIRE_RANGE) * 0.5;
+        let probeChance = decoyTrust * u.rcs * RECON_SCALE * (1 - top.d / BLIND_FIRE_RANGE) * 0.5;
         probeChance = Math.max(0.05, Math.min(0.65, probeChance));
         if (Math.random() < probeChance) {
           const beforeHP = blues.filter(b => b.alive).reduce((s,b)=>s+b.hp, 0);

@@ -100,9 +100,10 @@ document.getElementById('endTurn').addEventListener('click', () => {
 document.getElementById('startBtn').addEventListener('click', startBattle);
 document.getElementById('backToMenu').addEventListener('click', backToMenu);
 document.getElementById('helpBtn').addEventListener('click', openTutorial);
+document.getElementById('setupTutorialBtn').addEventListener('click', openTutorial);
 document.getElementById('tutCloseBtn').addEventListener('click', closeTutorial);
 document.getElementById('tutTryBtn').addEventListener('click', startTutorialBattle);
-document.getElementById('tutBackToMenu').addEventListener('click', exitTutorialBattle);
+document.getElementById('tutBackToMenu').addEventListener('click', backToMenu);
 document.getElementById('victoryReturn').addEventListener('click', () => { document.getElementById('victoryModal').classList.add('hidden'); exitTutorialBattle(); });
 
 document.getElementById('vehicleCancel').onclick = () => {
