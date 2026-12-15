@@ -5,7 +5,7 @@
 const TUTORIAL_CHAPTERS = [
   { id: 'basics', title: '基础战斗', hasScenario: true, content: `
     <h4>▍选中单位</h4><p>点击己方任意单位 → 侧栏显示武器、弹药、状态。</p>
-    <h4>▍移动</h4><p>选中后地图出现<b>蓝色高亮格</b>，点任一格即移动到该格，本回合不能再动。</p>
+    <h4>▍移动与射击</h4><p>选中后地图出现<b>蓝色高亮格</b>，点任一格即移动到该格（本回合不能再移动）。</p><p><b>跃进射击</b>：移动到新位置后<b>仍然可以开火</b>——先跃进、再射击是本作的正常节奏。</p>
     <h4>▍射击</h4><p>选中后点击射程内的敌人 → 按当前射击模式自动开火。</p>
     <h4>▍结束回合</h4><p>所有单位行动完毕，点侧栏下方"<b>结束回合</b>"交给 AI。</p>
     <h4>▍三条状态条</h4><p>每个单位底部有三条细横条：<b>血量</b>、<b>压制值</b>、<b>士气</b>。</p>
@@ -22,13 +22,14 @@ const TUTORIAL_CHAPTERS = [
   ` },
   { id: 'grenades', title: '投掷物', hasScenario: true, content: `
     <h4>▍投掷手雷</h4><p>选中带手雷的单位 → 点侧栏"<b>投掷手雷</b>"→ 点目标格。</p>
+    <h4>▍投掷距离</h4><p>一格约 <b>15 米</b>，手雷的可靠投掷距离是 <b>2 格（30 米）</b>——所以手雷是<b>近战工具</b>，必须先跃进到近处再投。</p>
     <h4>▍偏移机制</h4>
     <table><tr><th>概率</th><th>偏移</th></tr>
     <tr><td>50%</td><td>正中</td></tr>
     <tr><td>30%</td><td>偏 1 格</td></tr>
     <tr><td>15%</td><td>偏 2 格</td></tr>
     <tr><td>5%</td><td>偏 3 格</td></tr></table>
-    <h4>▍伤害与弹震</h4><ul><li><b>0~2 格</b>：吃伤害</li><li><b>3~5 格</b>：只吃弹震</li><li><b>矮墙方向减伤</b></li></ul>
+    <h4>▍伤害与弹震</h4><ul><li><b>落点格</b>：全额伤害（65~95）</li><li><b>相邻格</b>：破片外溢（约 35%）</li><li><b>2 格内</b>：只吃弹震</li><li><b>矮墙方向减伤</b></li></ul>
     <h4>▍友伤惩罚</h4><p>误伤友军 → 投掷者 SAN -5；误杀 → SAN -10。</p>
   ` },
   { id: 'cover', title: '掩体与方向', hasScenario: true, content: `
@@ -36,11 +37,11 @@ const TUTORIAL_CHAPTERS = [
     <ul><li><b>矮墙</b> — 只挡住你面对的那一面</li><li><b>道路</b> — 全线轻微掩体</li><li><b>空地</b> — 无掩体</li></ul>
     <p>⚠ 敌人绕到你侧后，矮墙就挡不住了。</p>
     <h4>▍掩体与隐蔽</h4>
-    <table><tr><th>位置</th><th>恢复隐蔽</th></tr>
-<tr><td>矮墙边</td><td>立刻恢复</td></tr>
-<tr><td>道路</td><td>一回合不行动</td></tr>
-<tr><td>空地</td><td><b>无法恢复</b></td></tr></table>
-<p style="color:#f87171;">⚠ 一旦在空地上暴露，必须移动到掩体才能重新隐蔽。</p>
+    <table><tr><th>位置</th><th>隐蔽加成</th></tr>
+<tr><td>矮墙边</td><td><b>+0.25</b> 隐蔽值</td></tr>
+<tr><td>道路</td><td>+0.05 隐蔽值</td></tr>
+<tr><td>空地</td><td>无加成</td></tr></table>
+<p style="color:#f87171;">⚠ 掩体只提高"不被发现"的概率，不等于隐身：<b>30 米（2 格）内一律会被识别</b>。</p>
     <h4>▍掩体对爆炸物</h4>
     <ul><li><b>手雷 / Mk19</b> — 矮墙削伤</li><li><b>RPG</b> — 矮墙削伤，且会被摧毁</li><li><b>PF97 / 69-1F / MGS</b> — 完全无视矮墙</li></ul>
   ` },
@@ -56,7 +57,7 @@ const TUTORIAL_CHAPTERS = [
   { id: 'fireModes', title: '特殊射击模式', hasScenario: true, content: `
     <h4>▍短点射（默认）</h4><p>标准命中率，标准伤害。适合常规交火。</p>
     <h4>▍压制射击</h4><p>命中率 ×0.6，但压制值翻倍。适合打机枪组和集群。</p>
-    <h4>▍狙击 / 精确打击</h4><p>命中率 88%~92%，伤害 ×1.5。<b>近距离命中会大幅下降</b>。</p>
+    <h4>▍狙击 / 精确打击</h4><p>命中率 88%~92%，伤害 ×1.25（自动 DMR ×1.2）。<b>近距离命中会大幅下降</b>。</p>
     <h4>▍狙击手暴露机制</h4><p>狙击命中 HP&lt;60 的敌人后会被锁定，<b>无法射击直到脱离锁定</b>。</p>
     <h4>▍持续压制（自动 DMR）</h4><p>压制值极高（+55）。适合 M38 DMR / QBU-191。</p>
   ` },
@@ -74,21 +75,25 @@ const TUTORIAL_CHAPTERS = [
     <h4>▍标记引导</h4><p>观察手可标记暴露的敌人，AI 优先打击标记区域。</p>
   ` },
   { id: 'conceal', title: '隐蔽和侦查', hasScenario: true, content: `
-    <h4>▍隐蔽状态</h4><ul><li>开局全部单位<b>隐蔽</b></li><li>隐蔽单位在敌人视角<b>不显示</b></li><li>开火/移动 ≥2 格/被命中/被压制到 III 级 → 暴露</li></ul>
-    <h4>▍恢复隐蔽</h4>
-    <table><tr><th>位置</th><th>恢复隐蔽</th></tr>
-<tr><td>矮墙边</td><td>立刻恢复</td></tr>
-<tr><td>道路</td><td>一回合不行动</td></tr>
-<tr><td>空地</td><td><b>无法恢复</b></td></tr></table>
-<p style="color:#f87171;">⚠ 一旦在空地上暴露，必须移动到掩体才能重新隐蔽。</p>
-    <h4>▍假棋子</h4><p>开火后再隐蔽的单位，会在敌人视角留下淡色+问号的<b>假棋子</b>。</p>
-    <h4>▍强制攻击</h4><p>选中单位后点<b>任意格子</b>开火，隐蔽目标命中率大幅下降。</p>
+    <h4>▍两个数值</h4>
+    <table><tr><th>数值</th><th>含义</th></tr>
+    <tr><td><b>Rcs 侦察值</b></td><td>固有属性。观察手最高（0.85）；光学瞄具 +0.10、热成像 +0.25</td></tr>
+    <tr><td><b>Cnc 隐蔽值</b></td><td>动态。= 职业基础 + 掩体加成 − 本回合移动损失</td></tr></table>
+    <h4>▍三态</h4>
+    <table><tr><th>状态</th><th>敌人看到什么</th><th>能不能打你</th></tr>
+    <tr><td><b>隐蔽</b></td><td>只有上次开火位置的假棋子</td><td>只能强制攻击，命中 ×0.4</td></tr>
+    <tr><td><b>被怀疑</b></td><td>假棋子 + 青色问号</td><td>可强制攻击，命中 ×0.4</td></tr>
+    <tr><td><b>已识别</b></td><td>正常显示</td><td>正常射击</td></tr></table>
+    <h4>▍什么时候会暴露</h4>
+    <ul><li><b>30 米（2 格）内</b>：必定被识别，掩体也救不了</li><li><b>开火</b>：当回合必定暴露</li><li><b>移动</b>：每走一格扣隐蔽值，走得越多越容易被发现</li><li><b>被压制到 III 级以上 / 崩溃</b>：藏不住</li></ul>
+    <h4>▍怎么藏</h4><p>贴墙不动 → 隐蔽值最高；要推进就"打一枪换一个地方"，别在空地上连续机动。</p>
+    <h4>▍强制攻击</h4><p>选中单位后点<b>任意格子</b>开火，打隐蔽/被怀疑目标命中率大幅下降。</p>
   ` },
   { id: 'rocket', title: '火箭筒 / RPG', hasScenario: true, content: `
-    <h4>▍RPG-7V2</h4><ul><li>主武器，伤害 70，外圈 15 + 弹震</li><li>命中会<b>摧毁目标方向的矮墙</b></li><li>命中后冷却 3~4 回合</li></ul>
+    <h4>▍RPG-7V2</h4><ul><li>主武器，伤害 70，外圈 15 + 弹震</li><li>命中会<b>摧毁目标方向的矮墙</b></li><li><b>未命中也落地爆炸</b>：弹体继续飞 1~2 格后引爆（直伤 40%、波及 20%）</li><li>命中后冷却 3~4 回合</li></ul>
     <h4>▍PF98A</h4><p>PLA 120mm 复装火箭筒，伤害 85，副手携带 2 发 HEMP。</p>
     <h4>▍PF89A</h4><p>副武器，单发 60 伤害，只打一发。</p>
-    <h4>▍PF97 云爆弹</h4><p>副武器，直击 55 + 溅射 25，<b>无视掩体</b>。<b>友军也会受到伤害</b>。</p>
+    <h4>▍PF97 云爆弹</h4><p>副武器。命中 55 + 溅射 25；<b>未命中也会在落点引爆</b>（40 / 18），并在落点留下<b>半径 1 格、只烧 1 回合的燃烧区</b>——云爆剂是瞬燃，火区很短。</p><p>但被点着的人要烧 <b>3 回合</b>：<b>失控（崩溃），无法行动、也无法还击</b>，每回合 −5 HP、SAN −2，并且完全暴露。</p><p>相邻的战友可以<b>花一个行动帮它扑火</b>（直接减 2 回合）；没人管就只能等它自己滚灭。<b>火不认人，友军一样烧。</b></p>
     <h4>▍AT4CS HE</h4><p>副武器，伤害 65，射程 7 格硬上限。</p>
     <h4>▍69-1F 空爆弹</h4><p>PLA 06 装甲步兵班专用，可击穿掩体，中心 65 / 外圈 30。</p>
   ` },
@@ -139,17 +144,17 @@ const TUTORIAL_SCENARIOS = {
     victory: { type: 'suppressLevel3' }
   },
   grenades: {
-    hint: '选中带手雷的步枪手 → 投掷手雷 → 命中矮墙后的靶标',
+    hint: '靠近到 2 格内（一格≈15m），投掷手雷命中矮墙后的靶标：矮墙会削伤，但正中依然致命',
     mapCols: 18, mapRows: 14, allowBroken: false,
     blue: [
-      { name: '步枪手A', role: 'rifle', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 7, damage: 26, grenades: 4, col: 3, row: 7 },
-      { name: '步枪手B', role: 'rifle', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 7, damage: 26, grenades: 4, col: 3, row: 8 },
+      { name: '步枪手A', role: 'rifle', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 7, damage: 26, grenades: 4, col: 9, row: 7 },
+      { name: '步枪手B', role: 'rifle', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 7, damage: 26, grenades: 4, col: 9, row: 8 },
     ],
     red: [
-      { name: '靶标A', tutorialRole: 'dummy', role: 'rifle', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 4, damage: 30, grenades: 0, col: 11, row: 7 },
-      { name: '靶标B', tutorialRole: 'dummy', role: 'rifle', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 4, damage: 30, grenades: 0, col: 11, row: 8 },
+      { name: '靶标A', tutorialRole: 'dummy', role: 'rifle', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 4, damage: 30, grenades: 0, hp: 50, col: 11, row: 7 },
+      { name: '靶标B', tutorialRole: 'dummy', role: 'rifle', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', sanMax: 60, accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 4, damage: 30, grenades: 0, hp: 50, col: 11, row: 8 },
     ],
-    walls: [{ col: 10, row: 7, dirs: [3] }, { col: 10, row: 8, dirs: [3] }],
+    walls: [{ col: 10, row: 7, dirs: [0] }, { col: 10, row: 8, dirs: [0] }],
     victory: { type: 'grenadeKill' }
   },
   cover: {
@@ -211,7 +216,7 @@ const TUTORIAL_SCENARIOS = {
     victory: { type: 'armorHit2' }
   },
   conceal: {
-    hint: '保持隐蔽 → 移动或开火会暴露 → 击杀 1 个靶标',
+    hint: '先静默：贴墙不动最隐蔽；每走一格都掉隐蔽值；30 米内必被识别 → 击杀 1 个靶标',
     mapCols: 18, mapRows: 14, allowBroken: false,
     blue: [
       { name: '观察手', role: 'deputy', isObserver: true, weapon: 'M4A1(4×光学)', weaponClass: '突击步枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 65, accuracy: 0.62, moveRange: 3, magSize: 30, spareMags: 5, damage: 26, grenades: 4, col: 3, row: 6 },

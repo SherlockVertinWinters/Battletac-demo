@@ -2,16 +2,25 @@
 // js/data.js — 全局常量、弹道、载具、DMR、类别、DLC 注册表
 // ============================================================
 
+// ============ 比例尺：唯一来源（勿在别处硬编码格数）============
+// 一格 = 15 米。所有按米给的武器参数一律走 hexesForMeters()，
+// 避免再出现"某个常量还停在旧尺子（5m/格）"的问题。
+const M_PER_HEX = 15;
+const hexesForMeters = (m) => Math.max(1, Math.round(m / M_PER_HEX));
+
 const DEATH_THRESHOLD = 20;
 const TUTORIAL_HP_FLOOR = 40;
-const BLIND_FIRE_RANGE = 16;
+const BLIND_FIRE_RANGE = hexesForMeters(120);   // 8 格
 const HEAVY_MG_THRESHOLD = 7;
 const HEAVY_MG_PENETRATE_RANGE = 2;
 const HEAVY_MG_PENETRATE_DMG = 0.6;
 const AUTO_DMR_SUSTAINED_SUPPRESS = 55;
-const GRENADE_THROW_RANGE = 8;
-const GRENADE_KILL_RADIUS = 2;
-const GRENADE_SHOCK_RADIUS = 5;
+// 手雷（按 15m/格 校正）：真实可靠投掷 30m、杀伤半径不足 1 格、震爆区 30m
+const GRENADE_THROW_RANGE = hexesForMeters(30);   // 2 格
+const GRENADE_KILL_RADIUS = 0;                    // 只有落点格吃全额伤害
+const GRENADE_SPLASH_RADIUS = 1;                  // 相邻格吃破片外溢
+const GRENADE_SPLASH_MULT = 0.35;
+const GRENADE_SHOCK_RADIUS = hexesForMeters(30);  // 2 格
 const PF97_MAX_RANGE = 8;
 const AT4_MAX_RANGE = 7;
 const ROCKET_MAX_RANGE = 12;
@@ -28,6 +37,47 @@ const DMR_LOCK_CONCEAL_MULT = 0.3;
 const ARMOR_DELAY = 1;
 const ARMOR_COOLDOWN = 2;
 const SUPPRESSED_HIT_BONUS = 0.15;
+
+// ============ 侦察 / 隐蔽（Rcs / Cnc）============
+// Rcs：固有侦察值；Cnc：动态隐蔽值（基础 + 掩体 − 本回合移动损失）
+const RECON_BASE = {
+  observer: 0.85, marksman: 0.80, leader: 0.65, deputy: 0.65,
+  rifle: 0.55, mg: 0.45, assist: 0.45, ammo: 0.45, medic: 0.50,
+};
+const CNC_MOVE_LOSS = {
+  observer: 0.10, marksman: 0.10, leader: 0.15, deputy: 0.15,
+  rifle: 0.15, mg: 0.20, assist: 0.15, ammo: 0.15, medic: 0.15,
+};
+const CNC_COVER_WALL = 0.25;   // 矮墙
+const CNC_COVER_ROAD = 0.05;   // 道路
+const CNC_FLOOR = 0.05;
+const RECON_SCALE = 0.80;      // 侦察压力校准系数
+const EXPOSURE_SLOPE = 1.0;    // 暴露概率的整体增益：P = clamp(SLOPE * D * (1-Cnc))
+const EXPOSURE_FLOOR = 0.02;
+const EXPOSURE_CEIL = 0.95;
+const SUSPECT_MIN_P = 0.10;    // 概率高于此但没掷中 → 被怀疑
+
+// 硬性目视距离：≤2 格（30m）无论掩体一律识别。
+// 贴脸还看不见人是反直觉的，这里给一个不参与掷骰的保底。
+const DETECT_HARD_RANGE = 2;
+
+// 火箭弹未命中：继续飞行 1~N 格后落地爆炸（不再是"滚木"）
+const ROCKET_MISS_DRIFT = 2;
+const ROCKET_MISS_BLAST_RADIUS = 1;
+const ROCKET_MISS_DIRECT_MULT = 0.40;
+const ROCKET_MISS_SPLASH_MULT = 0.20;
+
+// 云爆弹燃烧区（PF97）：无论是否命中都会爆
+// 半径 1 格（15m）、只烧 1 回合——云爆剂是瞬燃/超压，不是营火
+const FIRE_ZONE_RADIUS = 1;
+const FIRE_ZONE_ROUNDS = 1;
+const FIRE_DAMAGE_PER_ROUND = 10;   // 站在火里的当回合伤害
+// 但人身上会烧很久：着火若干回合才熄灭
+const FIRE_BURN_ROUNDS = 3;
+const FIRE_BURN_DPS = 5;            // 着火每回合伤害
+const FIRE_BURN_SAN = 2;            // 着火每回合掉 SAN
+const FIRE_BURN_SUPPRESSION = 10;   // 着火每回合额外压制
+const FIRE_ALLY_HELP_ROUNDS = 2;    // 友军花一个行动帮扑，直接减 2 回合
 
 const COLS_NORMAL = 30, ROWS_NORMAL = 20;
 const COLS_TUTORIAL = 18, ROWS_TUTORIAL = 14;

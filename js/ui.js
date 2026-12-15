@@ -59,11 +59,13 @@ function updateUnitInfo() {
   }
   let concealHTML = '';
   if (u.side === 'blue' && !game.isTutorial) {
-    const state = u.isConcealed ? '隐蔽中' : '已暴露';
-    const color = u.isConcealed ? '#67e8f9' : '#f87171';
-    concealHTML = `<div class="conceal-line">◌ 状态：<span style="color:${color};font-weight:700;">${state}</span>`;
+    const st = u.detectState || (u.isConcealed ? 'hidden' : 'identified');
+    const stateTxt = { hidden: '隐蔽中', suspected: '被怀疑', identified: '已暴露' }[st] || '已暴露';
+    const color = { hidden: '#67e8f9', suspected: '#fbbf24', identified: '#f87171' }[st] || '#f87171';
+    concealHTML = `<div class="conceal-line">◌ 状态：<span style="color:${color};font-weight:700;">${stateTxt}</span>`;
     if (u.lastFiredAt) concealHTML += ` · 上次开火 (${u.lastFiredAt.col},${u.lastFiredAt.row})`;
     concealHTML += `</div>`;
+    concealHTML += `<div class="conceal-line">◌ Rcs ${u.rcs.toFixed(2)} / Cnc ${u.cnc.toFixed(2)} <span style="color:#64748b;">(移动 −${u.cncMove.toFixed(2)} · 掩体 +${u.cncCover.toFixed(2)})</span></div>`;
     if (u.isObserver && u.markCharges > 0) concealHTML += `<div class="conceal-line">◎ 标记可用</div>`;
   }
   const wd = u.activeWeaponData;
@@ -92,6 +94,14 @@ function updateUnitInfo() {
     }
   }
   const treatBtn = (u.side === 'blue' && u.role === 'medic' && u.medSupplies > 0 && !u.hasTreated) ? `<button id="treatBtn" style="width:100%;margin-top:6px;background:#22c55e;">选择治疗目标</button>` : '';
+  // 着火单位自己已经失控（isBroken），只能由相邻的战友花一个行动帮它扑
+  let burningAlly = null;
+  if (u.side === 'blue' && u.alive && !u.isBroken && !u.hasFired) {
+    burningAlly = game.units.find(o => o.alive && o.side === u.side && o !== u && o.burnRounds > 0 &&
+      hexDistance({ col: u.col, row: u.row }, { col: o.col, row: o.row }) <= 1) || null;
+  }
+  const fireBtn = burningAlly
+    ? `<button id="fireOutBtn" style="width:100%;margin-top:6px;background:#f97316;padding:8px;font-size:12px;">🔥 帮 ${burningAlly.name} 扑火（消耗行动，它还剩 ${burningAlly.burnRounds} 回合）</button>` : '';
   const grenadeBtn = (u.side === 'blue' && u.grenades > 0 && !u.hasFired && u.shockLevel !== 1 && !u.isBroken) ? `<button id="grenadeBtn" class="grenade-btn ${game.throwMode ? 'active' : ''}">${game.throwMode ? '取消投掷' : '投掷手雷'}</button>` : '';
   const canGroundFire = u.side === 'blue' && !u.hasFired && u.shockLevel !== 1 && !u.isOutOfAmmo && u.canFire && !u.isBroken && !(u.isRocket && u.currentWeapon === 'primary') && !(u.hasSecondaryWeapon && u.currentWeapon === 'secondary' && (u.secondaryWeapon === 'PF97' || u.secondaryWeapon === 'AT4CS HE'));
   const groundBtn = canGroundFire ? `<button id="groundFireBtn" class="ground-btn ${game.groundFireMode ? 'active' : ''}">${game.groundFireMode ? '取消强制攻击' : '强制攻击'}</button>` : '';
@@ -132,7 +142,8 @@ function updateUnitInfo() {
     })()}
     ${ammoHTML}${grenadeHTML}
     ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
-    ${weaponSwitchHTML}${modeBtns}${treatBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
+    ${weaponSwitchHTML}${modeBtns}${treatBtn}${fireBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
+    ${u.isBurning ? `<div class="broken-line">🔥 着火中（还剩 ${u.burnRounds} 回合）：失控、无法行动与还击；每回合 −${FIRE_BURN_DPS}HP、SAN−${FIRE_BURN_SAN}。需要战友花行动扑灭</div>` : ''}
     <div style="margin-top:6px;"><span>健康值:</span> ${Math.round(u.hp)} / 100</div>
     <div><span>压制:</span> ${sup.name === '无' ? '无' : sup.name + ' 级'}</div>
     <div><span>地形:</span> ${terr} ${coverTxt !== '无' ? '| ' + coverTxt : ''}</div>
@@ -164,6 +175,8 @@ function updateUnitInfo() {
   };
   const rb = document.getElementById('rocketResupplyBtn');
   if (rb) rb.onclick = () => { tryRocketResupply(game.selected); updateUnitInfo(); render(); };
+  const fob = document.getElementById('fireOutBtn');
+  if (fob && burningAlly) fob.onclick = () => { helpExtinguish(game.selected, burningAlly); updateUnitInfo(); render(); };
   const sw = document.getElementById('switchWeaponBtn');
   if (sw) sw.onclick = () => { if (game.selected && game.selected.side === 'blue') { game.selected.currentWeapon = game.selected.currentWeapon === 'primary' ? 'secondary' : 'primary'; updateUnitInfo(); } };
 }
@@ -236,7 +249,7 @@ function startTutorialBattle() {
   game.log = []; game.highlights = []; game.busy = false; game.over = false;
   game.pendingAction = null; game.throwMode = false; game.callArmorMode = false;
   game.callArmorVehicle = null; game.groundFireMode = false; game.markMode = false;
-  game.droppedWeapons = []; game.marks = []; game.decoyTrust = { red: 1.0 };
+  game.droppedWeapons = []; game.marks = []; game.fireZones = []; game.decoyTrust = { red: 1.0 };
   game.pendingStrikes = [];
   game.vehicleCooldowns = { blue: { 'BTR-82A': 0, 'MT-LBVM': 0, 'Stryker RV': 0, 'Stryker MGS': 0, 'ZSL-92': 0 }, red: { 'BTR-82A': 0, 'MT-LBVM': 0, 'Stryker RV': 0, 'Stryker MGS': 0, 'ZSL-92': 0 } };
   game.playerFactionColor = '#1e40af';
@@ -256,6 +269,7 @@ function startTutorialBattle() {
   hintEl.textContent = `📖 ${scenario.hint}`;
   hintEl.style.display = 'block';
   document.getElementById('tutBackToMenu').classList.remove('hidden');
+  snapshotTurnStart('both');
   render();
   log(`=== 教程战斗：${ch.title} ===`);
   log(`目标：${scenario.hint}`);
@@ -436,7 +450,7 @@ function initGame(playerSquad, aiSquad, rvChoice, dmrChoice) {
   game.medicCall = { blue: { pending: false, turnsLeft: 0, done: false }, red: { pending: false, turnsLeft: 0, done: false } };
   game.sniperDetected = { blue: false, red: false };
   game.sniperInfo = { blue: { col: null, row: null }, red: { col: null, row: null } };
-  game.droppedWeapons = []; game.marks = [];
+  game.droppedWeapons = []; game.marks = []; game.fireZones = [];
   game.decoyTrust = { red: 1.0 };
   game.isTutorial = false; game.tutorialChapterId = null;
   game.pendingStrikes = [];
@@ -447,6 +461,7 @@ function initGame(playerSquad, aiSquad, rvChoice, dmrChoice) {
   log('=== 战斗开始 ===');
   log(`蓝方：${playerSquad.name}`);
   log(`红方：${aiSquad.name}`);
+  snapshotTurnStart('both');
   render();
 }
 
@@ -482,7 +497,7 @@ function backToMenu() {
   game.log = []; game.highlights = []; game.busy = false; game.over = false;
   game.pendingAction = null; game.throwMode = false; game.callArmorMode = false;
   game.callArmorVehicle = null; game.groundFireMode = false; game.markMode = false;
-  game.droppedWeapons = []; game.marks = []; game.pendingStrikes = [];
+  game.droppedWeapons = []; game.marks = []; game.fireZones = []; game.pendingStrikes = [];
   game.decoyTrust = { red: 1.0 };
   game.isTutorial = false; game.tutorialChapterId = null;
   game.playerSquad = null;

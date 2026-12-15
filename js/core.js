@@ -22,6 +22,7 @@ const game = {
   sniperInfo: { blue: { col: null, row: null }, red: { col: null, row: null } },
   droppedWeapons: [],
   marks: [],
+  fireZones: [],
   decoyTrust: { red: 1.0 },
   isTutorial: false,
   tutorialChapterId: null,
@@ -165,7 +166,7 @@ class Unit {
   constructor(name, side, col, row, opts = {}) {
     this.name = name; this.side = side;
     this.col = col; this.row = row;
-    this.hp = 100;
+    this.hp = opts.hp || 100;
     this.sanMax = opts.sanMax || 60;
     this.san = this.sanMax;
     this.suppression = 0;
@@ -258,6 +259,9 @@ class Unit {
     this.concealment = getConcealment(this);
     this.detection = getDetection(this);
     this.isConcealed = true;
+    this.detectState = 'hidden';             // hidden | suspected | identified
+    this.turnStart = { col: col, row: row }; // 本回合起点，用于计算机动损失
+    this.burnRounds = 0;                     // 着火剩余回合
     this.lastFiredAt = null;
     this.lastSeenAt = null;
     this.restConcealRounds = 0;
@@ -382,66 +386,193 @@ class Unit {
     ).length;
     return crewCount >= this.crewRequired - 1;
   }
+
+  // ---- 侦察 / 隐蔽（Rcs 固有，Cnc 动态）----
+  get rcs() {
+    let v = RECON_BASE[this.role] !== undefined ? RECON_BASE[this.role] : 0.55;
+    if (this.isObserver) v = Math.max(v, RECON_BASE.observer);
+    const w = String(this.weapon || '');
+    if (w.indexOf('热成像') >= 0 || w.indexOf('热像') >= 0) v += 0.25;
+    else if (w.indexOf('4×') >= 0) v += 0.10;
+    else if (w.indexOf('3×') >= 0) v += 0.08;
+    return Math.min(1, v);
+  }
+  get cncBase() { return this.concealment; }
+  get cncCover() {
+    if (unitHasAnyWall(this)) return CNC_COVER_WALL;
+    const t = TERRAIN[this.col] ? TERRAIN[this.col][this.row] : 0;
+    return t === 1 ? CNC_COVER_ROAD : 0;
+  }
+  get movedHexes() {
+    if (!this.turnStart) return 0;
+    return hexDistance(this.turnStart, { col: this.col, row: this.row });
+  }
+  get cncMove() {
+    const loss = CNC_MOVE_LOSS[this.role] !== undefined ? CNC_MOVE_LOSS[this.role] : 0.15;
+    return loss * Math.min(this.movedHexes, 3);
+  }
+  get cnc() {
+    return Math.max(CNC_FLOOR, Math.min(1, this.cncBase + this.cncCover - this.cncMove));
+  }
+  get isBurning() { return this.burnRounds > 0; }
 }
 
 function exposeUnit(u, recordLast) {
   if (!u || !u.alive) return;
   if (u.isDummy) return;
   if (recordLast !== false && u.hasFired) u.lastFiredAt = { col: u.col, row: u.row };
-  if (!u.isConcealed) return;
+  u.detectState = 'identified';
   u.isConcealed = false;
   u.lastSeenAt = { col: u.col, row: u.row };
   u.restConcealRounds = 0;
 }
-function canReconceal(u) {
-  if (!u.alive) return false;
-  if (u.shockRounds > 0) return false;
-  if (u.suppressionLevel.level >= 3) return false;
-  if (u.isBroken) return false;
+
+// ============ 侦察 / 隐蔽结算（Rcs vs Cnc）============
+function distFactorFor(d) {
+  if (d <= 2) return 1.6;
+  if (d <= 3) return 1.2;
+  if (d <= 5) return 0.85;
+  if (d <= 8) return 0.5;
+  if (d <= 12) return 0.25;
+  return 0.1;
+}
+function nearestEnemyDistance(u) {
+  let best = Infinity;
+  for (const e of game.units) {
+    if (!e.alive || e.side === u.side) continue;
+    const d = hexDistance({ col: u.col, row: u.row }, { col: e.col, row: e.row });
+    if (d < best) best = d;
+  }
+  return best;
+}
+// 侦察压力：只取最强的那个观察者。逐人叠乘会让"一个班看你"接近必暴露，
+// 这正是先手方吃亏的根因之一，所以这里取 max。
+function exposurePressure(u) {
+  let best = 0;
+  for (const e of game.units) {
+    if (!e.alive || e.side === u.side) continue;
+    const p = e.rcs * RECON_SCALE * distFactorFor(hexDistance({ col: u.col, row: u.row }, { col: e.col, row: e.row }));
+    if (p > best) best = p;
+  }
+  return best;
+}
+function exposureChance(u) {
+  const D = exposurePressure(u);
+  const H = u.cnc;
+  // 乘法式：侦察压力 × 未被隐蔽抵消的部分。比"差值式"在小距离上衰减更缓，
+  // 也更贴近旧版 dc = detection × (1-concealment) × distFactor 的手感。
+  const P = Math.max(EXPOSURE_FLOOR, Math.min(EXPOSURE_CEIL, EXPOSURE_SLOPE * D * (1 - H)));
+  return { D, H, P };
+}
+function snapshotTurnStart(side) {
+  for (const u of game.units) {
+    if (side === 'both' || u.side === side) u.turnStart = { col: u.col, row: u.row };
+  }
+}
+// 在该方回合结束时结算，决定对手下一回合能看到什么：
+//   hidden     → 只看到假目标（lastFiredAt）
+//   suspected  → 假目标 + "?"，可被强制攻击（命中 ×CONCEALED_HIT_MOD）
+//   identified → 正常绘制、正常射击
+function settleDetection(side) {
+  for (const u of game.units) {
+    if (!u.alive || u.side !== side) continue;
+    if (u.isDummy) { u.detectState = 'identified'; u.isConcealed = false; continue; }
+    const { D, H, P } = exposureChance(u);
+    let state;
+    if (u.hasFired) state = 'identified';                                        // 开火必定暴露
+    else if (nearestEnemyDistance(u) <= DETECT_HARD_RANGE) state = 'identified'; // 贴脸硬识别
+    else if (Math.random() < P) state = 'identified';
+    else if (P > SUSPECT_MIN_P) state = 'suspected';                             // 有概率被看见但没掷中
+    else state = 'hidden';
+    // 崩溃、被压制到 III 级以上、身上着火，都藏不住
+    if (u.isBroken || u.suppressionLevel.level >= 3 || u.isBurning) state = 'identified';
+    u.detectState = state;
+    u.isConcealed = state !== 'identified';
+    u.lastSeenAt = state === 'hidden' ? null : { col: u.col, row: u.row };
+    u.restConcealRounds = 0;
+  }
+}
+
+// 燃烧区查询
+function isInFireZone(col, row) {
+  for (const z of game.fireZones) {
+    if (z.expiresRound < game.round) continue;
+    if (hexDistance({ col: col, row: row }, { col: z.col, row: z.row }) <= z.radius) return true;
+  }
+  return false;
+}
+// 从火场里冲出去：优先相邻的安全格；全在火里时，往"更靠近火区边缘"的方向挪
+function findFireEscapeHex(u) {
+  const A = offsetToAxial(u.col, u.row);
+  let best = null, bestScore = -Infinity;
+  for (const [dq, dr] of HEX_DIRS) {
+    const nb = axialToOffset(A.q + dq, A.r + dr);
+    if (nb.col < 0 || nb.col >= game.mapCols || nb.row < 0 || nb.row >= game.mapRows) continue;
+    if (game.units.some(o => o.alive && o.col === nb.col && o.row === nb.row)) continue;
+    let score = isInFireZone(nb.col, nb.row) ? 0 : 100;   // 能一步出火最优
+    const B = offsetToAxial(nb.col, nb.row);
+    for (const [dq2, dr2] of HEX_DIRS) {                   // 周围有几个安全格，越靠边越好
+      const n2 = axialToOffset(B.q + dq2, B.r + dr2);
+      if (n2.col < 0 || n2.col >= game.mapCols || n2.row < 0 || n2.row >= game.mapRows) continue;
+      if (!isInFireZone(n2.col, n2.row)) score += 1;
+    }
+    for (const e of game.units) {                          // 顺带远离敌人
+      if (!e.alive || e.side === u.side) continue;
+      score += hexDistance({ col: nb.col, row: nb.row }, { col: e.col, row: e.row }) * 0.01;
+    }
+    if (score > bestScore) { bestScore = score; best = nb; }
+  }
+  return best;
+}
+
+// 燃烧区结算。
+// 设计：火区只烧 1 回合（瞬燃），但"着火"会持续好几回合——人不是火堆。
+// 着火 = 失控（isBroken）：在地上打滚、无法行动、无法还击；友军可以帮忙更快扑灭。
+function processFireZones() {
+  for (const u of game.units) {
+    if (!u.alive) continue;
+    let inZone = false;
+    for (const z of game.fireZones) {
+      if (z.expiresRound < game.round) continue;
+      if (hexDistance({ col: u.col, row: u.row }, { col: z.col, row: z.row }) <= z.radius) { inZone = true; break; }
+    }
+    if (inZone) {
+      u.hp -= FIRE_DAMAGE_PER_ROUND; u.stoppedBleeding = false; clampTutorialHP(u);
+      u.suppression = Math.min(150, u.suppression + 8);
+      u.burnRounds = FIRE_BURN_ROUNDS;
+      exposeUnit(u, false);
+      log(`<span style="color:#f97316;">🔥 ${u.name} 被火舌吞没 -${FIRE_DAMAGE_PER_ROUND}HP，身上着火（${FIRE_BURN_ROUNDS} 回合）</span>`);
+      if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); continue; }
+      continue;   // 当回合只结算火区，着火从下一回合开始跳
+    }
+    if (u.burnRounds > 0) {
+      u.hp -= FIRE_BURN_DPS; u.stoppedBleeding = false; clampTutorialHP(u);
+      u.san = Math.max(0, u.san - FIRE_BURN_SAN);
+      u.suppression = Math.min(150, u.suppression + FIRE_BURN_SUPPRESSION);
+      u.burnRounds--;                                  // 自己打滚灭火
+      // 旁边有还没倒下的战友，会顺手帮着拍
+      const helped = game.units.some(o =>
+        o.alive && o.side === u.side && o !== u && !o.isBroken && hexDistance({ col: u.col, row: u.row }, { col: o.col, row: o.row }) <= 1);
+      if (helped && u.burnRounds > 0) u.burnRounds--;
+      exposeUnit(u, false);
+      log(`<span style="color:#f97316;">🔥 ${u.name} 在地上打滚 -${FIRE_BURN_DPS}HP / SAN-${FIRE_BURN_SAN}${helped ? '（战友帮忙拍打）' : ''}，剩 ${u.burnRounds} 回合</span>`);
+      if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); continue; }
+      if (u.burnRounds === 0) log(`<span style="color:#94a3b8;">${u.name} 身上的火终于灭了</span>`);
+    }
+  }
+  game.fireZones = game.fireZones.filter(z => z.expiresRound >= game.round);
+}
+
+// 友军花一个行动帮同伴扑火
+function helpExtinguish(helper, target) {
+  if (!helper || !target || !helper.alive || !target.alive) return false;
+  if (target.burnRounds <= 0) return false;
+  if (helper.isBroken || helper.hasFired) return false;
+  if (hexDistance({ col: helper.col, row: helper.row }, { col: target.col, row: target.row }) > 1) return false;
+  helper.hasFired = true;
+  target.burnRounds = Math.max(0, target.burnRounds - FIRE_ALLY_HELP_ROUNDS);
+  log(`<span style="color:#22c55e;">${helper.name} 扑上去帮 ${target.name} 灭火${target.burnRounds > 0 ? `（还剩 ${target.burnRounds} 回合）` : '——火灭了'}</span>`);
   return true;
-}
-function tryReconceal(u) {
-  if (!canReconceal(u)) { u.restConcealRounds = 0; return; }
-  const terr = TERRAIN[u.col] ? TERRAIN[u.col][u.row] : 0;
-  const hasWall = unitHasAnyWall(u);
-  if (hasWall) {
-    if (!u.isConcealed) { u.isConcealed = true; if (u.lastFiredAt && u.lastFiredAt.col === u.col && u.lastFiredAt.row === u.row) u.lastFiredAt = null; }
-    u.restConcealRounds = 0; return;
-  }
-  if (terr === 1) {
-    u.restConcealRounds++;
-    if (u.restConcealRounds >= 1 && !u.isConcealed) { u.isConcealed = true; if (u.lastFiredAt && u.lastFiredAt.col === u.col && u.lastFiredAt.row === u.row) u.lastFiredAt = null; }
-    return;
-  }
-  u.restConcealRounds = 0;
-}
-function checkConcealment() {
-  const units = game.units.filter(u => u.alive);
-  for (const target of units) {
-    if (!target.isConcealed) continue;
-    if (target.isBroken) continue;
-    if (target.isDummy) continue;
-    let maxDetect = 0;
-    for (const e of units) {
-      if (e.side === target.side) continue;
-      if (!e.alive) continue;
-      const d = hexDistance({col:target.col,row:target.row}, {col:e.col,row:e.row});
-      if (d > 12) continue;
-      let distFactor;
-      if (d <= 2) distFactor = 1.0;
-      else if (d <= 5) distFactor = 0.75;
-      else if (d <= 8) distFactor = 0.45;
-      else if (d <= 12) distFactor = 0.2;
-      else distFactor = 0.05;
-      const dc = e.detection * (1 - target.concealment) * distFactor;
-      if (dc > maxDetect) maxDetect = dc;
-    }
-    if (Math.random() < maxDetect) {
-      target.isConcealed = false;
-      target.lastSeenAt = { col: target.col, row: target.row };
-      target.restConcealRounds = 0;
-    }
-  }
 }
 function checkDMRLock() {
   for (const u of game.units) {
@@ -589,7 +720,7 @@ function checkBroken() {
     if (game.isTutorial && u.side === 'blue' && !game.tutorialAllowBroken) { u.isBroken = false; continue; }
     const wasBroken = u.isBroken;
     const ratio = u.san / u.sanMax;
-    u.isBroken = ratio < BROKEN_THRESHOLD;
+    u.isBroken = ratio < BROKEN_THRESHOLD || u.isBurning;   // 身上着火 = 失控，无法还击
     if (u.isBroken && !wasBroken) {
       log(`<span style="color:#dc2626;font-weight:700;">${u.name}：陷入崩溃！</span>`);
       u.isConcealed = false;
@@ -601,6 +732,11 @@ function processBrokenTurn(side) {
   for (const u of game.units) {
     if (!u.alive || u.side !== side || !u.isBroken) continue;
     if (u.hasMoved && u.hasFired) continue;
+    if (u.burnRounds > 0) {          // 着火的人只顾打滚，不会溃逃也不会僵住
+      u.hasMoved = true; u.hasFired = true;
+      log(`<span style="color:#f97316;">🔥 ${u.name} 只顾在地上打滚扑火，无法行动</span>`);
+      continue;
+    }
     const roll = Math.random();
     if (roll < 0.5) {
       const enemies = game.units.filter(e => e.alive && e.side !== u.side);
@@ -627,6 +763,7 @@ function processBrokenTurn(side) {
 function recoverBrokenUnits() {
   for (const u of game.units) {
     if (!u.alive || !u.isBroken) continue;
+    if (u.isBurning) continue;   // 火没灭就不算恢复
     const friends = game.units.filter(o => o.alive && o.side === u.side && o !== u && hexDistance({col:u.col,row:u.row}, {col:o.col,row:o.row}) <= BROKEN_RECOVER_FRIEND);
     if (friends.length === 0) continue;
     const hasLeaderMedic = friends.some(o => o.role === 'leader' || o.role === 'deputy' || o.role === 'medic');
@@ -772,14 +909,19 @@ function findBestAdjacentStep(u, goal) {
   const A = offsetToAxial(u.col, u.row);
   let best = null;
   let bestD = hexDistance({ col: u.col, row: u.row }, goal);
+  let fallback = null, fallbackD = bestD;
   for (const [dq, dr] of HEX_DIRS) {
     const nb = axialToOffset(A.q + dq, A.r + dr);
     if (nb.col < 0 || nb.col >= game.mapCols || nb.row < 0 || nb.row >= game.mapRows) continue;
     if (game.units.some(o => o.alive && o.col === nb.col && o.row === nb.row)) continue;
     const d = hexDistance({ col: nb.col, row: nb.row }, goal);
+    if (isInFireZone(nb.col, nb.row)) {           // 宁可绕路，也别踩进火里
+      if (d < fallbackD) { fallbackD = d; fallback = nb; }
+      continue;
+    }
     if (d < bestD) { bestD = d; best = nb; }
   }
-  return best;
+  return best || fallback;
 }
 function predictTargetHex(targetUnit) {
   if (!targetUnit || !targetUnit.moveHistory || targetUnit.moveHistory.length < 2) return { col: targetUnit.col, row: targetUnit.row };

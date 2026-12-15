@@ -71,12 +71,12 @@ function drawNatoDiamond(x, y, W, H) {
   ctx.moveTo(x, y - H / 2); ctx.lineTo(x + W / 2, y);
   ctx.lineTo(x, y + H / 2); ctx.lineTo(x - W / 2, y); ctx.closePath();
 }
-function drawDecoy(col, row) {
+function drawDecoy(col, row, suspected) {
   const { x, y } = hexToPixel(col, row);
   const W = SIZE * 1.25, H = SIZE * 1.1;
   const x0 = x - W / 2, y0 = y - H / 2;
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.25)'; ctx.fillRect(x0, y0, W, H);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)'; ctx.lineWidth = 1.5;
+  ctx.fillStyle = suspected ? 'rgba(103, 232, 249, 0.22)' : 'rgba(148, 163, 184, 0.25)'; ctx.fillRect(x0, y0, W, H);
+  ctx.strokeStyle = suspected ? 'rgba(103, 232, 249, 0.85)' : 'rgba(148, 163, 184, 0.6)'; ctx.lineWidth = 1.5;
   ctx.setLineDash([4, 3]); ctx.strokeRect(x0, y0, W, H);
   ctx.setLineDash([]); ctx.lineWidth = 1;
   ctx.fillStyle = '#cbd5e1'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
@@ -104,6 +104,10 @@ function drawPlatform(p) {
 function drawUnit(u) {
   if (!u.alive) return;
   const { x, y } = hexToPixel(u.col, u.row);
+  if (u.isBurning) {
+    ctx.beginPath(); ctx.arc(x, y, SIZE * 1.5, 0, Math.PI * 2);
+    ctx.strokeStyle = '#f97316'; ctx.lineWidth = 3; ctx.stroke(); ctx.lineWidth = 1;
+  }
   const sup = u.suppressionLevel;
   const W = SIZE * 1.25, H = SIZE * 1.1;
   const x0 = x - W / 2, y0 = y - H / 2;
@@ -287,6 +291,14 @@ function render() {
     ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6); ctx.stroke();
     ctx.lineWidth = 1;
   }
+  for (const z of game.fireZones) {
+    if (z.expiresRound < game.round) continue;
+    for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) {
+      const d = hexDistance({ col: c, row: r }, { col: z.col, row: z.row });
+      if (d > z.radius) continue;
+      drawHexHL(c, r, d === 0 ? 'rgba(249,115,22,0.30)' : 'rgba(249,115,22,0.13)');
+    }
+  }
   for (const s of game.pendingStrikes) {
     const { x, y } = hexToPixel(s.targetHex.col, s.targetHex.row);
     ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 3]);
@@ -345,8 +357,10 @@ function render() {
   for (const p of game.droppedWeapons) if (p.available) drawPlatform(p);
   for (const u of game.units) {
     if (!u.alive) continue;
-    if (u.side === 'red' && u.isConcealed && !u.isBroken && !u.isDummy) {
-      if (u.lastFiredAt) drawDecoy(u.lastFiredAt.col, u.lastFiredAt.row);
+    // 三态：已识别 → 正常绘制；被怀疑 / 隐蔽 → 只画假目标
+    if (u.side === 'red' && !u.isDummy && u.detectState !== 'identified') {
+      if (u.detectState === 'suspected' && u.lastSeenAt) drawDecoy(u.lastSeenAt.col, u.lastSeenAt.row, true);
+      else if (u.lastFiredAt) drawDecoy(u.lastFiredAt.col, u.lastFiredAt.row, false);
       continue;
     }
     drawUnit(u);

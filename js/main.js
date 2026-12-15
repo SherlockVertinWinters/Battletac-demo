@@ -75,7 +75,7 @@ canvas.addEventListener('click', e => {
     if (!clicked && dist <= game.selected.effectiveMoveRange && !game.selected.hasMoved) {
       game.selected.col = hex.col; game.selected.row = hex.row;
       game.selected.hasMoved = true;
-      if (dist >= 2) exposeUnit(game.selected, false);
+      // 移动不再"必定暴露"：改由回合末的 Rcs/Cnc 结算（机动格数由 turnStart 自动算出）
       let extra = terr === 1 ? ' [道路]' : '';
       log(`${game.selected.name} 移动到 (${hex.col},${hex.row})${extra}`);
       game.selected = null; game.highlights = [];
@@ -89,6 +89,8 @@ canvas.addEventListener('click', e => {
 
 document.getElementById('endTurn').addEventListener('click', () => {
   if (game.turn !== 'blue' || game.busy || game.over) return;
+  settleDetection('blue');      // 蓝方回合结束 → 结算隐蔽/暴露
+  snapshotTurnStart('red');     // 红方机动损失的计时起点
   game.turn = 'red'; game.selected = null; game.highlights = []; game.pendingAction = null;
   game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null;
   game.groundFireMode = false; game.markMode = false;

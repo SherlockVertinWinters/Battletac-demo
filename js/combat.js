@@ -27,11 +27,10 @@ function throwGrenade(thrower, targetHex) {
     if (d > GRENADE_SHOCK_RADIUS) continue;
     const isFriendly = u.side === thrower.side;
     const blocked = isExplosionBlocked(actualHex, u);
-    if (d <= GRENADE_KILL_RADIUS) {
+    if (d <= GRENADE_SPLASH_RADIUS) {
       let baseDmg;
-      if (d === 0) baseDmg = 50 + Math.random() * 30;
-      else if (d === 1) baseDmg = 30 + Math.random() * 20;
-      else baseDmg = 15 + Math.random() * 15;
+      if (d === 0) baseDmg = 65 + Math.random() * 30;                        // 落点格：全额
+      else baseDmg = (65 + Math.random() * 30) * GRENADE_SPLASH_MULT;        // 相邻格：破片外溢
       const dmg = baseDmg * (blocked ? 0.6 : 1.0);
       u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u); exposeUnit(u, false);
       let dmgMsg = isFriendly ? `<span style="color:#ef4444;font-weight:700;">⚠ 友军 ${u.name} 被炸 -${Math.round(dmg)}HP` : `<span style="color:#f87171;">${u.name} 被炸 -${Math.round(dmg)}HP`;
@@ -57,6 +56,47 @@ function throwGrenade(thrower, targetHex) {
   checkVictory();
 }
 
+// 未命中的火箭弹继续飞行、落地爆炸的位置
+function rocketDriftHex(from, to) {
+  const base = getHexDirection(from, to);
+  const idx = HEX_DIRS.findIndex(([q, r]) => q === base[0] && r === base[1]);
+  const jitter = [0, 1, -1][Math.floor(Math.random() * 3)];
+  const dir = HEX_DIRS[((idx < 0 ? 0 : idx) + jitter + 6) % 6];
+  const A = offsetToAxial(to.col, to.row);
+  const steps = 1 + Math.floor(Math.random() * ROCKET_MISS_DRIFT);
+  for (let s = steps; s >= 1; s--) {
+    const nb = axialToOffset(A.q + dir[0] * s, A.r + dir[1] * s);
+    if (nb.col >= 0 && nb.col < game.mapCols && nb.row >= 0 && nb.row < game.mapRows) return nb;
+  }
+  return { col: to.col, row: to.row };
+}
+
+// 通用爆炸：半径内直伤 + 弹震 + 压制（友军按 friendlyMult 吃一部分）
+function blastAt(impact, side, opts) {
+  const radius = opts.radius !== undefined ? opts.radius : 1;
+  const friendlyMult = opts.friendlyMult !== undefined ? opts.friendlyMult : 0.5;
+  for (const u of game.units) {
+    if (!u.alive) continue;
+    const d = hexDistance({ col: u.col, row: u.row }, impact);
+    if (d > radius) continue;
+    const isFriendly = u.side === side;
+    let dmg = (d === 0 ? opts.direct : opts.splash) * (isFriendly ? friendlyMult : 1);
+    if (dmg <= 0) continue;
+    dmg *= 0.7 + Math.random() * 0.6;
+    u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u); exposeUnit(u, false);
+    if (opts.shock) { u.shockRounds = 2; u.shockLevel = 1; u.san = Math.max(0, u.san - 5); }
+    if (opts.suppress) u.suppression = Math.min(150, u.suppression + (d === 0 ? opts.suppress : opts.suppress * 0.6));
+    let sub = `<span style="color:${isFriendly ? '#fca5a5' : '#f87171'};">${isFriendly ? '⚠ 友军 ' + u.name : u.name} 被爆炸${d === 0 ? '直击' : '波及'} -${Math.round(dmg)}HP</span>`;
+    if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); sub += ` 阵亡！`; }
+    log(sub);
+  }
+}
+
+function addFireZone(hex, radius, rounds, side) {
+  // rounds 表示"参与几次回合末结算"：创建当回合就结算一次，所以是 +rounds-1
+  game.fireZones.push({ col: hex.col, row: hex.row, radius: radius, expiresRound: game.round + rounds - 1, side: side });
+}
+
 function firePF97(attacker, target) {
   if (!attacker || !target || !attacker.alive || !target.alive) return;
   if (attacker.currentWeapon !== 'secondary' || attacker.secondaryWeapon !== 'PF97') return;
@@ -71,42 +111,17 @@ function firePF97(attacker, target) {
   if (attacker.shockLevel === 2) acc *= 0.6;
   acc = Math.max(0.05, Math.min(0.95, acc));
   const hit = Math.random() < acc;
+  const impact = hit ? { col: target.col, row: target.row } : rocketDriftHex(attacker, target);
   let msg = `<span style="color:#f97316;">【PF97 云爆弹】</span>${attacker.name} → ${target.name} `;
-  if (!hit) {
-    msg += `未命中`; log(msg);
-    if (attacker.secondaryMagAmmo <= 0) { attacker.hasSecondaryWeapon = false; attacker.currentWeapon = 'primary'; }
-    checkVictory(); return;
-  }
-  msg += `直击！`; log(msg);
-  for (const u of game.units) {
-    if (!u.alive) continue;
-    const d = hexDistance({ col: u.col, row: u.row }, { col: target.col, row: target.row });
-    if (d > 2) continue;
-    const isFriendly = u.side === attacker.side;
-    const supVal = d === 0 ? 30 : (d === 1 ? 15 : 10);
-    u.shockRounds = 2; u.shockLevel = 1; u.san = Math.max(0, u.san - 5);
-    u.suppression = Math.min(150, u.suppression + supVal);
-    exposeUnit(u, false);
-    const newLv = u.suppressionLevel;
-    if (newLv.level >= 3) u.san = Math.max(0, u.san - newLv.sanDrain);
-    if (isFriendly) {
-      if (d <= 1) {
-        const dmg = (d === 0 ? 55 : 25) * 0.5;
-        u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u);
-        let sub = `<span style="color:#fca5a5;">⚠ 友军 ${u.name} 被云爆波及 -${Math.round(dmg)}HP</span>`;
-        if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); sub += ` 阵亡！`; }
-        log(sub);
-      }
-      continue;
-    }
-    if (d <= 1) {
-      const dmg = d === 0 ? 55 : 25;
-      u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u);
-      let sub = `${u.name} 被云爆${d === 0 ? '直击' : '波及'} -${dmg}HP`;
-      if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); sub += ` 阵亡！`; }
-      log(`<span style="color:#fca5a5;">${sub}</span>`);
-    }
-  }
+  msg += hit ? `直击！` : `未命中，弹体继续飞向 (${impact.col},${impact.row}) 引爆`;
+  log(msg);
+  // 云爆弹无论是否命中都会炸：落点小范围爆炸 + 周围燃烧区
+  blastAt(impact, attacker.side, {
+    direct: hit ? 55 : 40, splash: hit ? 25 : 18,
+    radius: 1, shock: true, suppress: 30, friendlyMult: 0.5,
+  });
+  addFireZone(impact, FIRE_ZONE_RADIUS, FIRE_ZONE_ROUNDS, attacker.side);
+  log(`<span style="color:#f97316;">🔥 云爆剂在 (${impact.col},${impact.row}) 扩散：半径 ${FIRE_ZONE_RADIUS} 格燃烧 ${FIRE_ZONE_ROUNDS} 回合</span>`);
   if (attacker.secondaryMagAmmo <= 0) { attacker.hasSecondaryWeapon = false; attacker.currentWeapon = 'primary'; }
   checkVictory();
 }
@@ -127,7 +142,12 @@ function fireAT4CS(attacker, target) {
   const hit = Math.random() < acc;
   let msg = `<span style="color:#d97706;">【AT4CS HE】</span>${attacker.name} → ${target.name} `;
   if (!hit) {
-    msg += `未命中`; log(msg);
+    const impact = rocketDriftHex(attacker, target);
+    msg += `未命中，弹体飞向 (${impact.col},${impact.row}) 后爆炸`; log(msg);
+    blastAt(impact, attacker.side, {
+      direct: 65 * ROCKET_MISS_DIRECT_MULT, splash: 65 * ROCKET_MISS_SPLASH_MULT,
+      radius: ROCKET_MISS_BLAST_RADIUS, shock: true, suppress: 20,
+    });
     if (attacker.at4csAmmo <= 0) { attacker.hasSecondaryWeapon = false; attacker.currentWeapon = 'primary'; }
     checkVictory(); return;
   }
@@ -190,6 +210,16 @@ function fireRocket(attacker, target) {
     }
   } else msg += `未命中`;
   log(msg);
+  if (!hit) {
+    // 未命中也要落地爆炸：弹体继续飞一段再引爆
+    const impact = rocketDriftHex(attacker, target);
+    log(`<span style="color:#a16207;">▸ ${rocketName} 未命中，弹体飞向 (${impact.col},${impact.row}) 后爆炸</span>`);
+    blastAt(impact, attacker.side, {
+      direct: rocketDamage * ROCKET_MISS_DIRECT_MULT,
+      splash: rocketDamage * ROCKET_MISS_SPLASH_MULT,
+      radius: ROCKET_MISS_BLAST_RADIUS, shock: true, suppress: 20,
+    });
+  }
   if (is69F && hit) {
     const A = offsetToAxial(target.col, target.row);
     for (const [dq, dr] of HEX_DIRS) {

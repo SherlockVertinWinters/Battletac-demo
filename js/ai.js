@@ -29,6 +29,35 @@ function aiTurn() {
     }
     const restore = () => { if (mult) { u.accuracy = origAcc; u.damage = origDmg; } };
 
+    // 火场逃生：站在燃烧区里先冲出去（否则每回合掉血并被强制崩溃）
+    // 逃生视为一个"机动"行动，允许一次用完移动力
+    if (!u.hasMoved && isInFireZone(u.col, u.row)) {
+      let steps = 0;
+      const limit = Math.max(1, u.effectiveMoveRange);
+      while (steps < limit) {
+        const esc = findFireEscapeHex(u);
+        if (!esc) break;
+        u.col = esc.col; u.row = esc.row; steps++;
+        if (!isInFireZone(u.col, u.row)) break;
+      }
+      if (steps > 0) {
+        u.hasMoved = true;
+        log(`<span style="color:#f97316;">🔥 ${u.name} 冲出燃烧区（${steps} 格）→ (${u.col},${u.row})</span>`);
+        restore(); i++; render(); setTimeout(step, 350); return;
+      }
+    }
+
+    // 帮着了火的战友扑火（着火单位自己已经失控 isBroken，帮不了自己）
+    if (!u.hasFired && !u.isBroken) {
+      const burningAlly = game.units.find(o =>
+        o.alive && o.side === u.side && o !== u && o.burnRounds > 0 &&
+        hexDistance({ col: u.col, row: u.row }, { col: o.col, row: o.row }) <= 1);
+      if (burningAlly) {
+        helpExtinguish(u, burningAlly);
+        restore(); i++; render(); setTimeout(step, 300); return;
+      }
+    }
+
     // 接管平台
     if (!u.isOperatingHeavy && !u.hasMoved && !u.hasFired) {
       const platforms = game.droppedWeapons.filter(p => p.available && p.side === 'red');
@@ -44,8 +73,8 @@ function aiTurn() {
       if (wounded.length > 0) { performTreat(u, wounded[0]); restore(); i++; render(); setTimeout(step, 400); return; }
     }
 
-    // 观察手标记
-    if (u.isObserver && u.markCharges > 0 && !u.hasFired && u.shockLevel !== 0) {
+    // 观察手标记（shockLevel 必须为 0 才能标记——原来写成 !== 0，导致这段永远是死代码）
+    if (u.isObserver && u.markCharges > 0 && !u.hasFired && u.shockLevel === 0) {
       let bestTarget = null, bestScore = 0;
       for (const b of blues) {
         if (!b.alive || b.role === 'medic' || (b.isConcealed && !b.isDummy)) continue;
@@ -57,7 +86,10 @@ function aiTurn() {
         if (b.role === 'leader' || b.role === 'deputy') sc += 2;
         if (sc > bestScore) { bestScore = sc; bestTarget = b; }
       }
-      if (bestTarget && bestScore >= 3) { markTarget(u, bestTarget); restore(); i++; render(); setTimeout(step, 500); return; }
+      if (bestTarget && bestScore >= 3) {
+        if (markTarget(u, bestTarget)) { restore(); i++; render(); setTimeout(step, 500); return; }
+        // 标记失败（被弹震/无次数等）时不吞掉这个单位的行动，继续往下走
+      }
     }
 
     // 找掩体
@@ -262,14 +294,13 @@ function aiTurn() {
 
 function endRound() {
   if (checkVictory()) return;
+  settleDetection('red');   // 红方回合结束 → 结算隐蔽/暴露
   for (const u of game.units) {
     if (!u.alive) continue;
-    if (!u.hasMoved && !u.hasFired && !u.hasTreated) tryReconceal(u);
-    else u.restConcealRounds = 0;
     u.moveHistory.push({ col: u.col, row: u.row, round: game.round });
     if (u.moveHistory.length > 2) u.moveHistory.shift();
   }
-  checkConcealment();
+  processFireZones();   // 先结算燃烧，checkBroken 才能让着火单位当回合就崩溃
   checkBroken();
   recoverBrokenUnits();
   checkDMRLock();
@@ -296,6 +327,7 @@ function endRound() {
   checkMedicCall('blue'); checkMedicCall('red'); removeExhaustedMedics();
   if (checkVictory()) return;
   game.round++; game.turn = 'blue'; game.busy = false;
+  snapshotTurnStart('blue');   // 蓝方机动损失的计时起点
   game.selected = null; game.highlights = []; game.pendingAction = null;
   game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null;
   game.groundFireMode = false; game.markMode = false;
