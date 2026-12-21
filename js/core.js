@@ -160,7 +160,9 @@ class Unit {
     this.name = name; this.side = side;
     this.col = col; this.row = row;
     this.hp = opts.hp || 100;
-    this.sanMax = opts.sanMax || 60;
+    this.rank = opts.rank || '';
+    this.rankGrade = getRankGrade(this.rank);
+    this.sanMax = this.rankGrade ? SAN_BY_RANK_GRADE[this.rankGrade] : (opts.sanMax || 60);
     this.san = this.sanMax;
     this.suppression = 0;
     this.moveRange = opts.moveRange || 3;
@@ -171,7 +173,6 @@ class Unit {
     this.mgBase = opts.mgBase || 5;
     this.role = opts.role || 'rifle';
     this.team = opts.team || '';
-    this.rank = opts.rank || '';
     this.weapon = opts.weapon || '';
     this.weaponClass = opts.weaponClass || '';
     this.ammoType = opts.ammo || '';
@@ -751,20 +752,28 @@ function processBrokenTurn(side) {
   }
 }
 
+function isCommandNCO(u) {
+  if (!u || !u.alive) return false;
+  const commandRole = u.role === 'leader' || u.role === 'deputy';
+  return commandRole && (u.rankGrade || getRankGrade(u.rank)) >= 3;
+}
+
 function recoverBrokenUnits() {
   for (const u of game.units) {
     if (!u.alive || !u.isBroken) continue;
     if (u.isBurning) continue;   // 火没灭就不算恢复
     const friends = game.units.filter(o => o.alive && o.side === u.side && o !== u && hexDistance({col:u.col,row:u.row}, {col:o.col,row:o.row}) <= BROKEN_RECOVER_FRIEND);
     if (friends.length === 0) continue;
-    const hasLeaderMedic = friends.some(o => o.role === 'leader' || o.role === 'deputy' || o.role === 'medic');
-    if (hasLeaderMedic) { u.san = Math.max(u.san, u.sanMax * BROKEN_THRESHOLD + 1); u.isBroken = false; }
+    const hasMedic = friends.some(o => o.role === 'medic');
+    const hasCommand = friends.some(o => isCommandNCO(o));
+    if (hasMedic || hasCommand) { u.san = Math.max(u.san, u.sanMax * BROKEN_THRESHOLD + 1); u.isBroken = false; }
     else u.san = Math.min(u.sanMax, u.san + 2);
   }
   for (const u of game.units) {
     if (!u.alive || u.isBroken) continue;
-    const hasLeaderMedic = game.units.some(o => o.alive && o.side === u.side && o !== u && (o.role === 'leader' || o.role === 'deputy' || o.role === 'medic') && hexDistance({col:u.col,row:u.row}, {col:o.col,row:o.row}) <= BROKEN_RECOVER_FRIEND);
-    if (hasLeaderMedic) u.san = Math.min(u.sanMax, u.san + BROKEN_RECOVER_MEDIC);
+    const hasCommand = game.units.some(o => o.alive && o.side === u.side && o !== u && isCommandNCO(o) && hexDistance({col:u.col,row:u.row}, {col:o.col,row:o.row}) <= BROKEN_RECOVER_FRIEND);
+    const hasMedic = game.units.some(o => o.alive && o.side === u.side && o !== u && o.role === 'medic' && hexDistance({col:u.col,row:u.row}, {col:o.col,row:o.row}) <= BROKEN_RECOVER_FRIEND);
+    if (hasCommand || hasMedic) u.san = Math.min(u.sanMax, u.san + BROKEN_RECOVER_MEDIC);
   }
 }
 
@@ -820,7 +829,7 @@ function buildMedicTemplate(squad, side) {
     role: 'medic',
     weapon: base.weapon, weaponClass: base.weaponClass,
     ammo: base.ammo, ammoBallistics: base.ammoBallistics,
-    sanMax: base.sanMax || 60, accuracy: base.accuracy || 0.55,
+    accuracy: base.accuracy || 0.55,
     moveRange: base.moveRange || 3,
     magSize: magSize, spareMags: newSpareMags,
     medSupplies: 5, damage: base.damage || 28, grenades: 2,

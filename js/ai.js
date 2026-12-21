@@ -3,6 +3,40 @@
 // ============================================================
 
 function aiTurn() {
+  try { aiTurnInner(); } catch (e) { handleAIError(e); }
+  if (game.over) { game.busy = false; render(); }
+}
+function handleAIError(err) {
+  if (game._aiErrorHandled) return;
+  game._aiErrorHandled = true;
+  console.error('AI turn error:', err);
+  log(`<span style="color:#f87171;font-weight:700;">⚠ AI回合异常：${err && err.message ? err.message : err}（已恢复回合控制）</span>`);
+  try {
+    if (!game.over && game.turn === 'red' && game.busy) endRound();
+  } catch (e2) {
+    console.error('AI error recovery endRound failed:', e2);
+  } finally {
+    if (!game.over) { game.turn = 'blue'; game.busy = false; }
+    else { game.busy = false; }
+    game._aiErrorHandled = false;
+    render();
+  }
+}
+function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
+  if (!u || !u.alive || !goal) return 0;
+  let moved = 0;
+  const steps = Math.max(0, Math.min(8, maxSteps || 0));
+  for (let s = 0; s < steps; s++) {
+    if (hexDistance({col:u.col,row:u.row}, goal) <= stopDist) break;
+    const st = findBestAdjacentStep(u, goal);
+    if (!st) break;
+    u.col = st.col; u.row = st.row; u.hasMoved = true; moved++;
+    const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0;
+    log(`${u.name} 移动到 (${st.col},${st.row})${terr === 1 ? ' [道路]' : ''}`);
+  }
+  return moved;
+}
+function aiTurnInner() {
   if (checkVictory()) return;
   processBrokenTurn('blue');
   const reds = game.units.filter(u => u.alive && u.side === 'red');
@@ -14,6 +48,10 @@ function aiTurn() {
   if (!protectee && leaders.length > 0) protectee = leaders[0];
   let i = 0;
   function step() {
+    try { stepBody(); } catch (e) { handleAIError(e); }
+  }
+  function stepBody() {
+    if (game.over || game.turn !== 'red') return;
     if (checkVictory()) return;
     if (i >= reds.length) { endRound(); return; }
     const u = reds[i];
@@ -71,6 +109,30 @@ function aiTurn() {
       const wounded = game.units.filter(t => t.alive && t.side === u.side && t !== u && canTreat(u, t))
         .sort((a, b) => { const order = { II: 0, III: 1, IV: 2 }; return (order[a.healthLevel] ?? 9) - (order[b.healthLevel] ?? 9); });
       if (wounded.length > 0) { performTreat(u, wounded[0]); restore(); i++; render(); setTimeout(step, 400); return; }
+    }
+
+    // 医疗兵：优先靠近伤员治疗/跟队，不把医护兵当远程步枪手
+    if (u.role === 'medic') {
+      const patients = blues.filter(b => b.alive && b !== u && (b.isBroken || b.isWounded || b.hp < 80));
+      let goal = null;
+      if (patients.length > 0) {
+        patients.sort((a, b) => {
+          const da = hexDistance({col:u.col,row:u.row}, {col:a.col,row:a.row});
+          const db = hexDistance({col:u.col,row:u.row}, {col:b.col,row:b.row});
+          return da - db || a.hp - b.hp;
+        });
+        goal = { col: patients[0].col, row: patients[0].row };
+      } else {
+        const friends = blues.filter(b => b.alive && b !== u && b.role !== 'medic');
+        if (friends.length > 0) {
+          goal = {
+            col: Math.round(friends.reduce((s,b) => s + b.col, 0) / friends.length),
+            row: Math.round(friends.reduce((s,b) => s + b.row, 0) / friends.length)
+          };
+        }
+      }
+      if (goal && !u.hasMoved) aiAdvanceToward(u, goal, u.effectiveMoveRange, 1);
+      restore(); i++; render(); setTimeout(step, 350); return;
     }
 
     // 观察手标记（shockLevel 必须为 0 才能标记——原来写成 !== 0，导致这段永远是死代码）
@@ -223,23 +285,17 @@ function aiTurn() {
         }
       }
            if (game.sniperDetected.red) aiBlindFireAtSniper(u);
-      // 无目标时：往蓝方方向推进（红方视角 = 往西）
+      // 无目标时：往蓝方方向推进（红方视角 = 往西），一回合用满移动力
       if (!u.hasMoved) {
         const combatBlues = blues.filter(b => b.alive && b.role !== 'medic');
-        let st = null;
+        let goal = { col: u.col - 3, row: u.row };
         if (combatBlues.length > 0) {
-          const cx = combatBlues.reduce((s,b)=>s+b.col,0) / combatBlues.length;
-          const cy = combatBlues.reduce((s,b)=>s+b.row,0) / combatBlues.length;
-          st = findBestAdjacentStep(u, { col: Math.round(cx), row: Math.round(cy) });
+          goal = {
+            col: Math.round(combatBlues.reduce((s,b) => s + b.col, 0) / combatBlues.length),
+            row: Math.round(combatBlues.reduce((s,b) => s + b.row, 0) / combatBlues.length)
+          };
         }
-        // 后备：如果质心移动失败，就往西走一格
-        if (!st) st = findBestAdjacentStep(u, { col: u.col - 3, row: u.row });
-        if (st) {
-          u.col = st.col; u.row = st.row; u.hasMoved = true;
-          const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0;
-          const extra = terr === 1 ? ' [道路]' : '';
-          log(`${u.name} 移动到 (${st.col},${st.row})${extra}`);
-        }
+        aiAdvanceToward(u, goal, u.effectiveMoveRange, 2);
       }
       restore(); i++; render(); setTimeout(step, 350); return;
     }
@@ -276,14 +332,17 @@ function aiTurn() {
       if (u.isAutoDMR) { if (minD <= 5 || target.suppressionLevel.level >= 1) u.fireMode = 'suppress'; else u.fireMode = 'snipe'; }
       else { if (minD <= 4 || target.suppressionLevel.level >= 2) u.fireMode = 'suppress'; else u.fireMode = 'snipe'; }
     } else {
-      const shouldSuppress = (target.isMG || target.suppressionLevel.level >= 2) && u.magAmmo >= (u.isMG ? 10 : 6);
+      // 目标已被压到 III 级时改成正常射击收人头；非机枪手只在 7 格内参与压制，避免全队隔着十几格无效齐射压制
+      const shouldSuppress = target.suppressionLevel.level < 3
+        && (target.isMG || target.suppressionLevel.level >= 2)
+        && (u.isMG || minD <= 7)
+        && u.magAmmo >= (u.isMG ? 10 : 6);
       u.fireMode = shouldSuppress ? 'suppress' : 'normal';
     }
 
-    // 距离过远则前进
+    // 距离过远则用当回合全部移动力前进，而不是每回合只挪 1 格
     if (minD > 5 && !u.hasMoved) {
-      const st = findBestAdjacentStep(u, { col: target.col, row: target.row });
-      if (st) { u.col = st.col; u.row = st.row; u.hasMoved = true; const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${st.col},${st.row})${extra}`); }
+      aiAdvanceToward(u, { col: target.col, row: target.row }, u.effectiveMoveRange, 5);
     }
 
     if (!u.hasFired && u.canFire && target.alive) resolveShoot(u, target);
@@ -332,7 +391,7 @@ function endRound() {
   game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null;
   game.groundFireMode = false; game.markMode = false;
   log(`--- 第 ${game.round} 回合 ---`);
-  resolvePendingStrikes();
   tickVehicleCooldowns();
+  resolvePendingStrikes();
   render();
 }

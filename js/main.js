@@ -1,3 +1,17 @@
+// 可选：?seed=123 可复现整局随机数（便于复盘/测试）
+try {
+  const seedParam = new URLSearchParams(location.search).get('seed');
+  if (seedParam !== null) {
+    let seed = (parseInt(seedParam, 10) || 1) >>> 0;
+    Math.random = function () {
+      seed ^= seed << 13; seed >>>= 0;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5; seed >>>= 0;
+      return seed / 4294967296;
+    };
+  }
+} catch (e) {}
+
 // ============================================================
 // js/main.js — 入口：canvas 事件、教程监控、启动代码
 // ============================================================

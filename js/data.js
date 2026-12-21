@@ -38,6 +38,26 @@ const ARMOR_DELAY = 1;
 const ARMOR_COOLDOWN = 2;
 const SUPPRESSED_HIT_BONUS = 0.15;
 
+// ============ 军衔等级（跨军队对应表）============
+// 各国军衔体系不同，不按中文名硬合并；这里把各国军衔映射到统一等级 1–5，
+// SAN 只由等级决定。等级也用于判断"是否为士官/指挥岗"。
+const RANK_GRADE = {
+  // 1 = 兵（最低）
+  '一等兵': 1, '一等兵 E-2': 1,
+  // 2 = 上等兵 / E-3 一等兵 / USMC Lance Corporal
+  '上等兵': 2, '上等兵 E-3': 2, '陆军上等兵': 2, '海军上等水手': 2,
+  '上等水手': 2, '一等兵 E-3': 2,
+  // 3 = 下士 / 专业军士（E-4 及对应军士）
+  '下士': 3, '下士 E-4': 3, '专业军士': 3, '专业军士 E-4': 3,
+  '陆军下士': 3, '海军下士': 3,
+  // 4 = 中士
+  '中士': 4, '陆军中士': 4, '海军中士': 4,
+  // 5 = 上士 / 高级军士
+  '上士': 5, '上士 E-6': 5, '陆军上士': 5, '海军上士': 5, '二级上士': 5,
+};
+const SAN_BY_RANK_GRADE = { 1: 55, 2: 60, 3: 65, 4: 70, 5: 75 };
+function getRankGrade(rank) { return RANK_GRADE[rank] || 0; }
+
 // ============ 侦察 / 隐蔽（Rcs / Cnc）============
 // Rcs：固有侦察值；Cnc：动态隐蔽值（基础 + 掩体 − 本回合移动损失）
 const RECON_BASE = {
@@ -184,8 +204,8 @@ const CATEGORIES = {
 
 // 医疗兵后备模板（正常流程用 buildMedicTemplate 按班组动态生成）
 const MEDIC_TEMPLATES = {
-  blue: { name: '卫生员', rank: '下士', role: 'medic', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', sanMax: 65, accuracy: 0.50, moveRange: 3, magSize: 30, spareMags: 3, medSupplies: 5, damage: 30, grenades: 2 },
-  red:  { name: '医护兵', rank: '专业军士 E-4', role: 'medic', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', sanMax: 65, accuracy: 0.50, moveRange: 3, magSize: 30, spareMags: 5, medSupplies: 7, damage: 26, grenades: 2 }
+  blue: { name: '卫生员', rank: '下士', role: 'medic', weapon: 'QBZ95-1', weaponClass: '突击步枪', ammo: '5.8mm', ammoBallistics: '5.8x42', accuracy: 0.50, moveRange: 3, magSize: 30, spareMags: 3, medSupplies: 5, damage: 30, grenades: 2 },
+  red:  { name: '医护兵', rank: '专业军士 E-4', role: 'medic', weapon: 'M4A1', weaponClass: '卡宾枪', ammo: '5.56mm', ammoBallistics: '5.56x45', accuracy: 0.50, moveRange: 3, magSize: 30, spareMags: 5, medSupplies: 7, damage: 26, grenades: 2 }
 };
 
 // ============ DLC 注册表 ============
