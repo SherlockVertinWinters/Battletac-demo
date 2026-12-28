@@ -398,6 +398,6 @@ function endRound() {
   game.groundFireMode = false; game.markMode = false;
   log(`--- 第 ${game.round} 回合 ---`);
   tickVehicleCooldowns();
-  resolvePendingStrikes();
+  resolvePendingStrikes('blue');
   render();
 }

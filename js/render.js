@@ -382,7 +382,7 @@ function updateStatus() {
   for (const s of game.pendingStrikes) {
     const sideLabel = s.side === 'blue' ? '蓝方' : '红方';
     const color = s.side === 'blue' ? '#60a5fa' : '#f87171';
-    parts.push(`<div style="color:${color};padding:3px 0;">◈ ${sideLabel} ${s.vehicleName} 火力将于下回合抵达 (${s.targetHex.col},${s.targetHex.row})</div>`);
+    parts.push(`<div style="color:${color};padding:3px 0;">◈ ${sideLabel} ${s.vehicleName} 火力将于其下回合开始时抵达 (${s.targetHex.col},${s.targetHex.row})</div>`);
   }
   for (const p of game.droppedWeapons) {
     if (p.available) {

@@ -76,7 +76,7 @@ const TUTORIAL_CHAPTERS = [
     <tr><td>ZSL-92</td><td>25mm 机炮，12 发，区域压制+弹震</td></tr></table>
     <h4>▍Stryker RV 的两种武器站</h4>
     <ul><li><b>M2HB 12.7mm</b>：点杀型，贯穿 2 格</li><li><b>Mk19 40mm</b>：广域压制型（范围大、带弹震）</li></ul>
-    <h4>▍火力延迟</h4><p>呼叫后<b>下一回合开始</b>落地。所有载具落地后有<b>冷却</b>。</p>
+    <h4>▍火力延迟</h4><p>呼叫后<b>呼叫方的下一回合开始</b>落地——双方规则相同，都会先让对手行动一次。所有载具落地后有<b>冷却</b>。</p>
     <h4>▍标记引导</h4><p>观察手可标记暴露的敌人，AI 优先打击标记区域。</p>
   ` },
   { id: 'conceal', title: '隐蔽和侦查', hasScenario: true, content: `

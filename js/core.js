@@ -620,9 +620,11 @@ function checkDMRLock() {
   }
 }
 
-function resolvePendingStrikes() {
-  const landing = game.pendingStrikes.filter(s => s.landRound <= game.round);
-  game.pendingStrikes = game.pendingStrikes.filter(s => s.landRound > game.round);
+function resolvePendingStrikes(side) {
+  // 仅在呼叫方下个回合开始时落地：
+  // 蓝方在 endRound 末尾（红方行动完）、红方在蓝方结束回合后、AI 开始前调用。
+  const landing = game.pendingStrikes.filter(s => s.landRound <= game.round && (!side || s.side === side));
+  game.pendingStrikes = game.pendingStrikes.filter(s => !landing.includes(s));
   for (const s of landing) {
     log(`<span style="color:#a16207;font-weight:700;">【${s.vehicleName}】火力抵达 (${s.targetHex.col},${s.targetHex.row})</span>`);
     applyStrikeDamage(s);

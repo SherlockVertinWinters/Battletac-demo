@@ -109,6 +109,8 @@ document.getElementById('endTurn').addEventListener('click', () => {
   game.turn = 'red'; game.selected = null; game.highlights = []; game.pendingAction = null;
   game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null;
   game.groundFireMode = false; game.markMode = false;
+  // 红方呼叫的支援同样等对手（蓝方）行动完，在红方下个回合开始时才落地
+  resolvePendingStrikes('red');
   render(); game.busy = true;
   setTimeout(aiTurn, 400);
 });

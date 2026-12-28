@@ -292,7 +292,7 @@ function callArmorSupport(caller, vehicleName, targetHex) {
   }
   game.pendingStrikes.push(strike);
   const sideLabel = caller.side === 'blue' ? '蓝方' : '红方';
-  log(`<span style="color:#a16207;">【呼叫】</span>${sideLabel} ${caller.name} 请求 ${vehicleName} 火力 → (${targetHex.col},${targetHex.row})，预计下回合抵达`);
+  log(`<span style="color:#a16207;">【呼叫】</span>${sideLabel} ${caller.name} 请求 ${vehicleName} 火力 → (${targetHex.col},${targetHex.row})，将于呼叫方下回合开始时抵达`);
   checkVictory();
   return true;
 }
