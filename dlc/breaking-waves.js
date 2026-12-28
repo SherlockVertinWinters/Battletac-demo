@@ -54,7 +54,7 @@ DLC_REGISTRY['breaking-waves'] = {
         { name: '榴弹手助理', rank: '海军上等水手', role: 'assist', team: 'rpg', weapon: 'AK-12', weaponClass: '突击步枪', ammo: '5.45mm', ammoBallistics: '5.45x39', accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 3, damage: 28, carriesRPG: 3, grenades: 4 },
         { name: '步枪手',     rank: '海军上等水手', role: 'rifle', weapon: 'AK-12', weaponClass: '突击步枪', ammo: '5.45mm', ammoBallistics: '5.45x39', accuracy: 0.55, moveRange: 3, magSize: 30, spareMags: 6, damage: 28, grenades: 4 },
         { name: '精确射手',   rank: '海军上士', role: 'marksman', weapon: 'SVDM', weaponClass: '半自动精确射手步枪', ammo: '7.62mm', ammoBallistics: '7.62x54R', accuracy: 0.82, moveRange: 3, magSize: 10, spareMags: 4, damage: 62, marksmanSpec: 3, suppressValue: 5, grenades: 2 },
-        { name: '观察手',     rank: '海军上士', role: 'deputy', isObserver: true, weapon: 'AK-12(3×光学)', weaponClass: '突击步枪（光学）', ammo: '5.45mm', ammoBallistics: '5.45x39', accuracy: 0.62, moveRange: 3, magSize: 30, spareMags: 5, damage: 28, marksmanSpec: 1, armorVehicles: ['BTR-82A'], grenades: 4 },
+        { name: '观察手',     rank: '海军上士', role: 'deputy', isObserver: true, weapon: 'AK-12(3×光学)', weaponClass: '突击步枪（光学）', ammo: '5.45mm', ammoBallistics: '5.45x39', accuracy: 0.62, moveRange: 3, magSize: 30, spareMags: 5, damage: 28, armorVehicles: ['BTR-82A'], grenades: 4 },
       ]
     }
   }
