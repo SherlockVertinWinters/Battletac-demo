@@ -993,7 +993,10 @@ function onUnitDeath(u) {
       col: u.col, row: u.row, side: u.side, available: true,
       weapon: 'QJY-88', weaponClass: '通用机枪（三脚架）', ammoType: '5.8mm',
       damage: 45, magSize: 200, magAmmo: u.magAmmo, spareMags: u.spareMags,
-      isMG: true, mgBase: 7,
+      ammoBallistics: u.ammoBallistics,
+      isMG: true, mgSpec: u.mgSpec, mgBase: u.mgBase,
+      shotCostNormal: u.shotCostNormal, shotCostSuppress: u.shotCostSuppress,
+      crewRequired: u.crewRequired, operatorRole: u.role,
       type: 'qjy88'
     });
     log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，QJY-88 留在原地</span>`);
@@ -1002,7 +1005,10 @@ function onUnitDeath(u) {
       col: u.col, row: u.row, side: u.side, available: true,
       weapon: u.weapon, weaponClass: u.weaponClass, ammoType: u.ammoType,
       damage: u.damage, magSize: u.magSize, magAmmo: u.magAmmo, spareMags: u.spareMags,
-      isMG: true, mgBase: u.mgBase,
+      ammoBallistics: u.ammoBallistics,
+      isMG: true, mgSpec: u.mgSpec, mgBase: u.mgBase,
+      shotCostNormal: u.shotCostNormal, shotCostSuppress: u.shotCostSuppress,
+      crewRequired: u.crewRequired, operatorRole: u.role,
       type: 'mg'
     });
     log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${u.weapon} 留在原地</span>`);
@@ -1011,9 +1017,11 @@ function onUnitDeath(u) {
       col: u.col, row: u.row, side: u.side, available: true,
       weapon: u.weapon, weaponClass: u.weaponClass, ammoType: u.ammoType,
       damage: u.damage, magSize: u.magSize, magAmmo: u.magAmmo, spareMags: u.spareMags,
+      ammoBallistics: u.ammoBallistics,
       isRocket: true, rocketAmmo: u.rocketAmmo,
       currentRocketType: u.currentRocketType,
       rocketPool: u.rocketPool ? JSON.parse(JSON.stringify(u.rocketPool)) : null,
+      operatorRole: u.role,
       type: 'rocket'
     });
     log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${u.weapon} 留在原地</span>`);
@@ -1024,11 +1032,10 @@ function onUnitDeath(u) {
   if (game.selected === u) { game.selected = null; game.highlights = []; game.pendingAction = null; game.throwMode = false; game.callArmorMode = false; game.groundFireMode = false; game.markMode = false; }
 }
 
-function canTakeOverPlatform(unit, platform) {
-  if (!unit.alive || !platform.available) return false;
+function canOperatePlatform(unit, platform) {
+  if (!unit || !platform || !unit.alive || !platform.available) return false;
   if (unit.side !== platform.side) return false;
-  if (unit.hasMoved || unit.hasFired) return false;
-  if (unit.isOperatingHeavy) return false;
+  if (unit.isBroken || unit.isOperatingHeavy) return false;
   const d = hexDistance({col:unit.col,row:unit.row}, {col:platform.col,row:platform.row});
   if (d > 1) return false;
   if (platform.type === 'qjy88' || platform.type === 'mg') {
@@ -1039,18 +1046,35 @@ function canTakeOverPlatform(unit, platform) {
   }
   return false;
 }
+function canTakeOverPlatform(unit, platform) {
+  if (!canOperatePlatform(unit, platform)) return false;
+  if (unit.hasFired) return false;   // 已经开过火就不能再接管；可以先移动到相邻格再接管
+  return true;
+}
 function takeOverPlatform(unit, platform) {
   if (!canTakeOverPlatform(unit, platform)) return false;
   unit.weapon = platform.weapon; unit.weaponClass = platform.weaponClass;
   unit.ammoType = platform.ammoType; unit.damage = platform.damage;
+  unit.ammoBallistics = platform.ammoBallistics || unit.ammoBallistics;
   unit.magSize = platform.magSize; unit.magAmmo = platform.magAmmo;
   unit.spareMags = platform.spareMags;
-  if (platform.isMG) { unit.isMG = true; unit.mgBase = platform.mgBase; }
+  if (platform.isMG) {
+    unit.isMG = true;
+    unit.mgSpec = platform.mgSpec || 0;
+    unit.mgBase = platform.mgBase;
+    unit.shotCostNormal = platform.shotCostNormal || 5;
+    unit.shotCostSuppress = platform.shotCostSuppress || 10;
+    unit.role = platform.operatorRole || 'mg';
+    unit.crewRequired = platform.type === 'qjy88' ? (platform.crewRequired || 2) : 1;
+    unit.isQJY88Operator = platform.type === 'qjy88';
+    unit.isOperatingQJY88 = platform.type === 'qjy88';
+  }
   if (platform.isRocket) {
     unit.isRocket = true; unit.rocketAmmo = platform.rocketAmmo;
     unit.currentRocketType = platform.currentRocketType;
     unit.rocketPool = platform.rocketPool;
     unit.rpgCooldown = 4;
+    unit.role = platform.operatorRole || 'rifle';
   }
   unit.isOperatingHeavy = true;
   unit.hasMoved = true; unit.hasFired = true;

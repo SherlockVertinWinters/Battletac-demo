@@ -123,9 +123,9 @@ function updateUnitInfo() {
   const groundBtn = canGroundFire ? `<button id="groundFireBtn" class="ground-btn ${game.groundFireMode ? 'active' : ''}">${game.groundFireMode ? '取消强制攻击' : '强制攻击'}</button>` : '';
   const markBtn = (u.side === 'blue' && u.isObserver && u.markCharges > 0 && !u.hasFired && u.shockLevel !== 1 && !u.isBroken) ? `<button id="markBtn" class="mark-btn ${game.markMode ? 'active' : ''}">${game.markMode ? '取消标记' : '◎ 标记目标'}</button>` : '';
   let takeoverBtn = '';
-  if (u.side === 'blue' && !u.isOperatingHeavy && !u.hasMoved && !u.hasFired && !u.isBroken) {
+  if (u.side === 'blue' && !u.isOperatingHeavy && !u.hasFired && !u.isBroken) {
     const platforms = game.droppedWeapons.filter(p => p.available && p.side === u.side);
-    for (const p of platforms) { if (canTakeOverPlatform(u, p)) { takeoverBtn = `<button id="takeoverBtn" class="takeover-btn">▢ 接管 ${p.weapon}</button>`; break; } }
+    for (const p of platforms) { if (canTakeOverPlatform(u, p)) { takeoverBtn = `<button id="takeoverBtn" class="takeover-btn">▢ 接管 ${p.weapon}（消耗本回合行动）</button>`; break; } }
   }
   let armorBtnsHTML = '';
   if (u.side === 'blue' && u.canCallArmor && !u.isBroken) {

@@ -387,7 +387,9 @@ function updateStatus() {
   for (const p of game.droppedWeapons) {
     if (p.available) {
       const sideLabel = p.side === 'blue' ? '蓝方' : '红方';
-      parts.push(`<div style="color:#f59e0b;padding:3px 0;">▢ ${sideLabel} ${p.weapon} 平台待接管 (${p.col},${p.row})</div>`);
+      const candidates = p.side === 'blue' ? game.units.filter(u => canTakeOverPlatform(u, p)).map(u => u.name) : [];
+      const hint = candidates.length > 0 ? ` · 可接管：${candidates.join('、')}` : ' · 需同队副射手/弹药手相邻（可先移动）且本回合未开火';
+      parts.push(`<div style="color:#f59e0b;padding:3px 0;">▢ ${sideLabel} ${p.weapon} 平台待接管 (${p.col},${p.row})${hint}</div>`);
     }
   }
   for (const side of ['blue', 'red']) {
