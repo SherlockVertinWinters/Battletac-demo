@@ -80,6 +80,9 @@ const SUSPECT_MIN_P = 0.10;    // 概率高于此但没掷中 → 被怀疑
 // 硬性目视距离：≤2 格（30m）无论掩体一律识别。
 // 贴脸还看不见人是反直觉的，这里给一个不参与掷骰的保底。
 const DETECT_HARD_RANGE = 2;
+// 近距多面包围：3 格（45m）内同时有至少 2 名敌人，不再靠概率掷骰决定是否看见。
+const DETECT_SURROUND_RANGE = 3;
+const DETECT_SURROUND_MIN = 2;
 
 // 火箭弹未命中：继续飞行 1~N 格后落地爆炸（不再是"滚木"）
 const ROCKET_MISS_DRIFT = 2;

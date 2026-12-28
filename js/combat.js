@@ -106,8 +106,7 @@ function firePF97(attacker, target) {
   attacker.secondaryMagAmmo--; attacker.hasFired = true; exposeUnit(attacker);
   const distMod = dist <= 4 ? 1.0 : 0.75;
   let acc = 0.60 * distMod * (1 + attacker.suppressionLevel.accMod);
-  if (attacker.healthLevel === 'IV') acc *= 0.8;
-  else if (attacker.healthLevel === 'III') acc *= 0.5;
+  acc *= attacker.woundAccuracyMod;
   if (attacker.shockLevel === 2) acc *= 0.6;
   acc = Math.max(0.05, Math.min(0.95, acc));
   const hit = Math.random() < acc;
@@ -135,8 +134,7 @@ function fireAT4CS(attacker, target) {
   attacker.at4csAmmo--; attacker.hasFired = true; exposeUnit(attacker);
   const distMod = dist <= 3 ? 1.0 : 0.8;
   let acc = 0.55 * distMod * (1 + attacker.suppressionLevel.accMod);
-  if (attacker.healthLevel === 'IV') acc *= 0.8;
-  else if (attacker.healthLevel === 'III') acc *= 0.5;
+  acc *= attacker.woundAccuracyMod;
   if (attacker.shockLevel === 2) acc *= 0.6;
   acc = Math.max(0.05, Math.min(0.95, acc));
   const hit = Math.random() < acc;
@@ -188,6 +186,7 @@ function fireRocket(attacker, target) {
   const dist = hexDistance({ col: attacker.col, row: attacker.row }, { col: target.col, row: target.row });
   const distMod = dist <= 5 ? 1.0 : dist <= 10 ? 0.85 : 0.7;
   let acc = attacker.accuracy * distMod * (1 + attacker.suppressionLevel.accMod);
+  acc *= attacker.woundAccuracyMod;
   acc = Math.max(0.10, Math.min(0.85, acc));
   const hit = Math.random() < acc;
   const is69F = rocketName === '69-1F';
@@ -372,8 +371,7 @@ function resolveGroundFire(attacker, targetHex) {
   else if (dist <= 10) distMod = bal.far;
   else distMod = bal.extreme;
   let acc = attacker.accuracy * distMod * (1 + attSup.accMod);
-  if (attacker.healthLevel === 'IV') acc *= 0.8;
-  else if (attacker.healthLevel === 'III') acc *= 0.5;
+  acc *= attacker.woundAccuracyMod;
   if (attacker.shockLevel === 2) acc *= 0.6;
   acc += getPairBonus(attacker);
   acc += getCrewPenalty(attacker);
@@ -442,14 +440,12 @@ function resolveShoot(attacker, target) {
       if (dist <= 3) acc *= 0.65;
       else if (dist <= 6) acc *= 0.85;
     }
-    if (attacker.healthLevel === 'IV') acc *= 0.8;
-    else if (attacker.healthLevel === 'III') acc *= 0.5;
+    acc *= attacker.woundAccuracyMod;
   } else {
     acc = attacker.accuracy * distMod * (1 + attSup.accMod);
     if (isSuppress) acc *= 0.6;
     if (isSuppress && wd.name === 'SVDM') acc *= 0.75;
-    if (attacker.healthLevel === 'IV') acc *= 0.8;
-    else if (attacker.healthLevel === 'III') acc *= 0.5;
+    acc *= attacker.woundAccuracyMod;
     if (attacker.shockLevel === 2) acc *= 0.6;
     acc += getPairBonus(attacker);
     acc += getCrewPenalty(attacker);

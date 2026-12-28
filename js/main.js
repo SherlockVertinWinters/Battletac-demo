@@ -92,6 +92,7 @@ canvas.addEventListener('click', e => {
       // 移动不再"必定暴露"：改由回合末的 Rcs/Cnc 结算（机动格数由 turnStart 自动算出）
       let extra = terr === 1 ? ' [道路]' : '';
       log(`${game.selected.name} 移动到 (${hex.col},${hex.row})${extra}`);
+      onUnitMoved(game.selected);
       game.selected = null; game.highlights = [];
       render(); return;
     }

@@ -194,6 +194,10 @@ class Unit {
     this.hasTreated = false;
     this.firstAidKit = 1;
     this.stoppedBleeding = false;
+    // 医护兵救护流程：aidRounds > 0 表示还在两轮观察期内，aidStage 0→1→2 记录恢复阶段
+    this.aidRounds = 0;
+    this.aidStage = 0;
+    this.aidAnchor = null;
     this.isReinforcement = opts.isReinforcement || false;
     this.crewRequired = opts.crewRequired || 1;
     this.suppressValue = opts.suppressValue || (this.isMG ? 5 : 3);
@@ -285,6 +289,16 @@ class Unit {
   }
   get healthLevelName() { return { V:'健康', IV:'轻伤', III:'中度伤', II:'重伤', I:'阵亡' }[this.healthLevel]; }
   get isWounded() { return this.hp < 80; }
+  get aidEffectStage() {
+    // 救护期间一旦离开治疗时所在的格子，效果立即失效
+    if (this.aidRounds > 0 && this.aidAnchor && (this.aidAnchor.col !== this.col || this.aidAnchor.row !== this.row)) return 0;
+    return this.aidStage;
+  }
+  get woundAccuracyMod() {
+    if (this.healthLevel === 'IV') return 0.8;
+    if (this.healthLevel === 'III') return this.aidEffectStage >= 2 ? 0.75 : 0.5;
+    return 1;
+  }
   get isHeavyMG() { return this.isMG && this.mgBase >= HEAVY_MG_THRESHOLD; }
   get suppressionLevel() {
     const s = this.suppression;
@@ -311,6 +325,8 @@ class Unit {
     if (lvl === 'IV') base = Math.max(1, base - 1);
     else if (lvl === 'III') base = Math.max(1, Math.floor(base / 2));
     else if (lvl === 'II') base = 1;
+    // 救护第一阶段：III 级伤员有效移动力 +1（最高不超过该单位基础移动力）
+    if (lvl === 'III' && this.aidEffectStage >= 1) base = Math.min(this.moveRange, base + 1);
     if (this.shockLevel === 1) base = Math.max(1, Math.floor(base / 2));
     else if (this.shockLevel === 2) base = Math.max(1, Math.floor(base * 0.7));
     return base;
@@ -437,6 +453,14 @@ function nearestEnemyDistance(u) {
   }
   return best;
 }
+function countEnemiesWithin(u, maxDistance) {
+  let count = 0;
+  for (const e of game.units) {
+    if (!e.alive || e.isDummy || e.side === u.side) continue;
+    if (hexDistance({ col: u.col, row: u.row }, { col: e.col, row: e.row }) <= maxDistance) count++;
+  }
+  return count;
+}
 // 侦察压力：只取最强的那个观察者。逐人叠乘会让"一个班看你"接近必暴露，
 // 这正是先手方吃亏的根因之一，所以这里取 max。
 function exposurePressure(u) {
@@ -473,6 +497,7 @@ function settleDetection(side) {
     let state;
     if (u.hasFired) state = 'identified';                                        // 开火必定暴露
     else if (nearestEnemyDistance(u) <= DETECT_HARD_RANGE) state = 'identified'; // 贴脸硬识别
+    else if (countEnemiesWithin(u, DETECT_SURROUND_RANGE) >= DETECT_SURROUND_MIN) state = 'identified'; // 近距被多面包围
     else if (Math.random() < P) state = 'identified';
     else if (P > SUSPECT_MIN_P) state = 'suspected';                             // 有概率被看见但没掷中
     else state = 'hidden';
@@ -739,10 +764,12 @@ function processBrokenTurn(side) {
         if (d < bestD) { bestD = d; nearest = e; }
       }
       const awayGoal = { col: Math.max(0, Math.min(game.mapCols-1, u.col + Math.sign(u.col - nearest.col))), row: Math.max(0, Math.min(game.mapRows-1, u.row + Math.sign(u.row - nearest.row))) };
+      let fled = false;
       for (let step = 0; step < 2; step++) {
         const st = findBestAdjacentStep(u, awayGoal);
-        if (st) { u.col = st.col; u.row = st.row; }
+        if (st) { u.col = st.col; u.row = st.row; fled = true; }
       }
+      if (fled) onUnitMoved(u);
       u.hasMoved = true; u.hasFired = true; exposeUnit(u, false);
       log(`<span style="color:#dc2626;">${u.name} 溃逃</span>`);
     } else {
@@ -1123,15 +1150,56 @@ function canTreat(medic, target) {
   if (!medic.alive || medic.role !== 'medic' || medic.medSupplies <= 0) return false;
   if (!target.alive || target.side !== medic.side || target === medic) return false;
   if (target.healthLevel === 'V' || target.healthLevel === 'I') return false;
+  if (target.healthLevel === 'III' && (target.aidRounds > 0 || target.aidStage >= 2)) return false;
   return hexDistance({ col: medic.col, row: medic.row }, { col: target.col, row: target.row }) <= medic.medRange;
+}
+function cancelMedicAid(u, reason) {
+  if (!u || u.aidRounds <= 0) return false;
+  u.aidRounds = 0; u.aidStage = 0; u.aidAnchor = null;
+  log(`<span style="color:#f87171;">【救护中断】</span>${u.name}${reason || '在救护期间移动，医护兵提供的治疗效果消失'}`);
+  return true;
+}
+function onUnitMoved(u) {
+  if (!u || !u.alive || u.aidRounds <= 0) return false;
+  return cancelMedicAid(u);
+}
+function tickMedicAid() {
+  for (const u of game.units) {
+    if (!u.alive || u.aidRounds <= 0) continue;
+    if (u.aidAnchor && (u.aidAnchor.col !== u.col || u.aidAnchor.row !== u.row)) {
+      cancelMedicAid(u);
+      continue;
+    }
+    if (u.healthLevel !== 'III') {
+      cancelMedicAid(u, '的伤情发生变化，救护中断');
+      continue;
+    }
+    u.aidRounds--;
+    if (u.aidRounds === 1) {
+      u.aidStage = 1;
+      log(`<span style="color:#22c55e;">【救护】</span>${u.name} 行动能力部分恢复（有效移动力 +1）`);
+    } else if (u.aidRounds === 0) {
+      u.aidStage = 2;
+      u.stoppedBleeding = true;
+      log(`<span style="color:#22c55e;">【救护】</span>${u.name} 救护完成：命中恢复至 ×0.75，已止血`);
+    }
+  }
 }
 function performTreat(medic, target) {
   if (!medic.alive || !target.alive) return false;
   const lvl = target.healthLevel;
   let msg = `${medic.name} 治疗 ${target.name}：`;
-  if (lvl === 'II') { medic.medSupplies--; target.hp = 40; target.stoppedBleeding = true; msg += `II → III`; }
-  else if (lvl === 'III') { target.stoppedBleeding = true; msg += `III级止血`; }
-  else if (lvl === 'IV') { target.hp = 80; target.stoppedBleeding = true; msg += `IV → V`; }
+  if (lvl === 'II') {
+    target.hp = 40; target.stoppedBleeding = true;
+    target.aidRounds = 0; target.aidStage = 0; target.aidAnchor = null;
+    msg += `II → III`;
+  } else if (lvl === 'III') {
+    target.aidRounds = 2; target.aidStage = 0; target.aidAnchor = { col: target.col, row: target.row };
+    msg += `开始救护（1回合后恢复部分行动力，2回合后恢复部分命中并止血；期间移动会中断）`;
+  } else if (lvl === 'IV') {
+    target.hp = 80; target.stoppedBleeding = true; msg += `IV → V`;
+  }
+  medic.medSupplies = Math.max(0, medic.medSupplies - 1);
   medic.hasTreated = true; medic.hasFired = true;
   log(`<span style="color:#22c55e;">${msg}</span>`);
   return true;

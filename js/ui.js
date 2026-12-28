@@ -17,6 +17,22 @@ function updateUnitInfo() {
   const moveBonus = (TERRAIN[u.col] && TERRAIN[u.col][u.row] === 1) ? ' +1' : '';
   const hl = u.healthLevel;
   const hlBadge = `<span class="health-badge hl-${hl.toLowerCase()}">${hl}级 · ${u.healthLevelName}</span>`;
+  let woundHTML = '';
+  if (hl === 'III') {
+    woundHTML = `<div class="shock-line" style="color:#fb923c;">🩸 III级伤：命中 ×${u.woundAccuracyMod.toFixed(2)} · ${u.aidEffectStage >= 1 ? '移动力已部分恢复（+1）' : '有效移动力减半'}</div>`;
+  } else if (hl === 'IV') {
+    woundHTML = `<div class="shock-line" style="color:#fb923c;">🩸 IV级伤：命中 ×${u.woundAccuracyMod.toFixed(2)} · 有效移动力 −1</div>`;
+  }
+  let aidHTML = '';
+  if (hl === 'III' && u.aidRounds > 0) {
+    if (u.aidRounds === 2) {
+      aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护中（2）：下回合恢复部分行动力；2回合后命中 ×0.75 并止血。期间移动会中断</div>`;
+    } else {
+      aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护中（1）：有效移动力 +1；再等 1 回合命中 ×0.75 并止血。期间移动会中断</div>`;
+    }
+  } else if (hl === 'III' && u.aidEffectStage >= 2) {
+    aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护完成：命中 ×0.75、已止血；移动力保持 +1</div>`;
+  }
   let supplyHTML = '';
   if (u.role === 'ammo' && !u.isOperatingQJY88) supplyHTML = `<div class="supply-line"><span>补给箱</span><span class="val ${u.supplyBoxes > 0 ? 'ammo-ok' : 'ammo-warn'}">×${u.supplyBoxes} · ${u.supplyBoxType || '—'}</span></div>`;
   let crewHTML = '';
@@ -141,7 +157,7 @@ function updateUnitInfo() {
       return `<div class="weapon-box"><div><div class="wname">${u.weapon}</div><div class="wammo">${u.ammoType} · 伤害 ${u.damage}</div>${u.weaponClass ? `<div class="wclass">${u.weaponClass}</div>` : ''}</div></div>`;
     })()}
     ${ammoHTML}${grenadeHTML}
-    ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
+    ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${woundHTML}${aidHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
     ${weaponSwitchHTML}${modeBtns}${treatBtn}${fireBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
     ${u.isBurning ? `<div class="broken-line">🔥 着火中（还剩 ${u.burnRounds} 回合）：失控、无法行动与还击；每回合 −${FIRE_BURN_DPS}HP、SAN−${FIRE_BURN_SAN}。需要战友花行动扑灭</div>` : ''}
     <div style="margin-top:6px;"><span>健康值:</span> ${Math.round(u.hp)} / 100</div>

@@ -24,6 +24,7 @@ function handleAIError(err) {
 }
 function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
   if (!u || !u.alive || !goal) return 0;
+  if (u.aidRounds > 0) return 0;   // 救护中的伤员不主动移动，避免 AI 自己把治疗弄没
   let moved = 0;
   const steps = Math.max(0, Math.min(8, maxSteps || 0));
   for (let s = 0; s < steps; s++) {
@@ -33,6 +34,7 @@ function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
     u.col = st.col; u.row = st.row; u.hasMoved = true; moved++;
     const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0;
     log(`${u.name} 移动到 (${st.col},${st.row})${terr === 1 ? ' [道路]' : ''}`);
+    onUnitMoved(u);
   }
   return moved;
 }
@@ -81,6 +83,7 @@ function aiTurnInner() {
       if (steps > 0) {
         u.hasMoved = true;
         log(`<span style="color:#f97316;">🔥 ${u.name} 冲出燃烧区（${steps} 格）→ (${u.col},${u.row})</span>`);
+        onUnitMoved(u);
         restore(); i++; render(); setTimeout(step, 350); return;
       }
     }
@@ -159,22 +162,22 @@ function aiTurnInner() {
     const needCover = (game.sniperDetected.red || underFire) && u.healthLevel !== 'II' && !u.hasMoved;
     const noCover = !unitHasAnyWall(u);
     const heavySuppressed = u.suppressionLevel.level >= 3;
-    if (needCover && (noCover || heavySuppressed)) {
+    if (needCover && (noCover || heavySuppressed) && u.aidRounds === 0) {
       const cover = findNearestCover(u);
       if (cover && (cover.col !== u.col || cover.row !== u.row)) {
         const st = findBestAdjacentStep(u, cover);
-        if (st) { u.col = st.col; u.row = st.row; u.hasMoved = true; const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${st.col},${st.row})${extra}`); }
+        if (st) { u.col = st.col; u.row = st.row; u.hasMoved = true; const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${st.col},${st.row})${extra}`); onUnitMoved(u); }
       }
     }
 
     // 保护指挥员
-    if (protectee && protectee.alive && protectee !== u && !u.canCallArmor && !u.hasMoved) {
+    if (protectee && protectee.alive && protectee !== u && !u.canCallArmor && !u.hasMoved && u.aidRounds === 0) {
       const protecteeInDanger = protectee.hp < 80 || protectee.suppressionLevel.level >= 2;
       if (protecteeInDanger) {
         const dp = hexDistance({col:u.col,row:u.row}, {col:protectee.col,row:protectee.row});
         if (dp > 2) {
           const pst = findBestAdjacentStep(u, { col: protectee.col, row: protectee.row });
-          if (pst) { u.col = pst.col; u.row = pst.row; u.hasMoved = true; const terr = TERRAIN[pst.col] ? TERRAIN[pst.col][pst.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${pst.col},${pst.row})${extra}`); }
+          if (pst) { u.col = pst.col; u.row = pst.row; u.hasMoved = true; const terr = TERRAIN[pst.col] ? TERRAIN[pst.col][pst.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${pst.col},${pst.row})${extra}`); onUnitMoved(u); }
         }
       }
     }
@@ -376,13 +379,16 @@ function endRound() {
       let drain = 0;
       if (lvl === 'IV') drain = 2; else if (lvl === 'III') drain = 4; else if (lvl === 'II') drain = 8;
       if (drain > 0) {
-        if (u.firstAidKit > 0) { u.firstAidKit--; u.stoppedBleeding = true; }
+        // 救护期间不要被单兵急救包“抢答”止血：流血等到第二阶段完成才停
+        if (u.firstAidKit > 0 && u.aidRounds <= 0) { u.firstAidKit--; u.stoppedBleeding = true; }
         else { u.hp = Math.max(0, u.hp - drain); if (u.hp < DEATH_THRESHOLD) onUnitDeath(u); }
       }
     }
     u.suppression = Math.max(0, u.suppression - 8);
     u.hasMoved = false; u.hasFired = false; u.hasTreated = false;
   }
+  // 每满一回合推进救护：2 → 1（移动 +1）→ 0（命中 ×0.75、止血）
+  tickMedicAid();
   checkMedicCall('blue'); checkMedicCall('red'); removeExhaustedMedics();
   if (checkVictory()) return;
   game.round++; game.turn = 'blue'; game.busy = false;
