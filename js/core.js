@@ -216,6 +216,9 @@ class Unit {
     this.isQJY88Operator = opts.isQJY88Operator || false;
     this.isOperatingQJY88 = false;
     this.isOperatingHeavy = false;
+    this.usingTakenWeapon = false;
+    this.loadoutOriginal = null;
+    this.loadoutTaken = null;
     this.ammoBallistics = opts.ammoBallistics || (
       this.ammoType.startsWith('5.8') ? '5.8x42' :
       this.ammoType.startsWith('5.56') ? '5.56x45' :
@@ -1131,43 +1134,45 @@ function onUnitDeath(u) {
     for (const p of BODY_PARTS) if (u.bodyHP[p] < 1) u.bodyHP[p] = 1;
     return;
   }
-  if (u.isQJY88Operator || u.weapon === 'QJY-88') {
+  // 若已接管重武器但手里切回了原枪，阵亡时仍应掉落那把重武器（用它自己的弹药/属性）。
+  const dropSrc = (u.loadoutTaken && !u.usingTakenWeapon) ? u.loadoutTaken : u;
+  if (dropSrc.isQJY88Operator || dropSrc.weapon === 'QJY-88') {
     game.droppedWeapons.push({
       col: u.col, row: u.row, side: u.side, available: true,
-      weapon: 'QJY-88', weaponClass: '通用机枪（三脚架）', ammoType: '5.8mm',
-      damage: 45, magSize: 200, magAmmo: u.magAmmo, spareMags: u.spareMags,
-      ammoBallistics: u.ammoBallistics,
-      isMG: true, mgSpec: u.mgSpec, mgBase: u.mgBase,
-      shotCostNormal: u.shotCostNormal, shotCostSuppress: u.shotCostSuppress,
-      crewRequired: u.crewRequired, operatorRole: u.role,
+      weapon: dropSrc.weapon, weaponClass: dropSrc.weaponClass, ammoType: dropSrc.ammoType,
+      damage: dropSrc.damage, magSize: dropSrc.magSize, magAmmo: dropSrc.magAmmo, spareMags: dropSrc.spareMags,
+      ammoBallistics: dropSrc.ammoBallistics,
+      isMG: true, mgSpec: dropSrc.mgSpec, mgBase: dropSrc.mgBase,
+      shotCostNormal: dropSrc.shotCostNormal, shotCostSuppress: dropSrc.shotCostSuppress,
+      crewRequired: dropSrc.crewRequired, operatorRole: dropSrc.role,
       type: 'qjy88'
     });
-    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，QJY-88 留在原地</span>`);
-  } else if (u.isMG && u.magSize >= 50) {
+    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${dropSrc.weapon} 留在原地</span>`);
+  } else if (dropSrc.isMG && dropSrc.magSize >= 50) {
     game.droppedWeapons.push({
       col: u.col, row: u.row, side: u.side, available: true,
-      weapon: u.weapon, weaponClass: u.weaponClass, ammoType: u.ammoType,
-      damage: u.damage, magSize: u.magSize, magAmmo: u.magAmmo, spareMags: u.spareMags,
-      ammoBallistics: u.ammoBallistics,
-      isMG: true, mgSpec: u.mgSpec, mgBase: u.mgBase,
-      shotCostNormal: u.shotCostNormal, shotCostSuppress: u.shotCostSuppress,
-      crewRequired: u.crewRequired, operatorRole: u.role,
+      weapon: dropSrc.weapon, weaponClass: dropSrc.weaponClass, ammoType: dropSrc.ammoType,
+      damage: dropSrc.damage, magSize: dropSrc.magSize, magAmmo: dropSrc.magAmmo, spareMags: dropSrc.spareMags,
+      ammoBallistics: dropSrc.ammoBallistics,
+      isMG: true, mgSpec: dropSrc.mgSpec, mgBase: dropSrc.mgBase,
+      shotCostNormal: dropSrc.shotCostNormal, shotCostSuppress: dropSrc.shotCostSuppress,
+      crewRequired: dropSrc.crewRequired, operatorRole: dropSrc.role,
       type: 'mg'
     });
-    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${u.weapon} 留在原地</span>`);
-  } else if (u.isRocket) {
+    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${dropSrc.weapon} 留在原地</span>`);
+  } else if (dropSrc.isRocket) {
     game.droppedWeapons.push({
       col: u.col, row: u.row, side: u.side, available: true,
-      weapon: u.weapon, weaponClass: u.weaponClass, ammoType: u.ammoType,
-      damage: u.damage, magSize: u.magSize, magAmmo: u.magAmmo, spareMags: u.spareMags,
-      ammoBallistics: u.ammoBallistics,
-      isRocket: true, rocketAmmo: u.rocketAmmo,
-      currentRocketType: u.currentRocketType,
-      rocketPool: u.rocketPool ? JSON.parse(JSON.stringify(u.rocketPool)) : null,
-      operatorRole: u.role,
+      weapon: dropSrc.weapon, weaponClass: dropSrc.weaponClass, ammoType: dropSrc.ammoType,
+      damage: dropSrc.damage, magSize: dropSrc.magSize, magAmmo: dropSrc.magAmmo, spareMags: dropSrc.spareMags,
+      ammoBallistics: dropSrc.ammoBallistics,
+      isRocket: true, rocketAmmo: dropSrc.rocketAmmo,
+      currentRocketType: dropSrc.currentRocketType,
+      rocketPool: dropSrc.rocketPool ? JSON.parse(JSON.stringify(dropSrc.rocketPool)) : null,
+      operatorRole: dropSrc.role,
       type: 'rocket'
     });
-    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${u.weapon} 留在原地</span>`);
+    log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${dropSrc.weapon} 留在原地</span>`);
   }
   u.alive = false;
   for (const p of BODY_PARTS) u.bodyHP[p] = 0;
@@ -1195,35 +1200,69 @@ function canTakeOverPlatform(unit, platform) {
   if (unit.hasFired) return false;   // 已经开过火就不能再接管；可以先移动到相邻格再接管
   return true;
 }
+// 接管武器后有两个主武器配置：原配武器 + 接管武器。当前使用的配置被镜像到
+// unit 的主武器字段上，切换时先把动态值（弹匣、冷却等）写回旧配置，再载入另一份。
+const PRIMARY_LOADOUT_FIELDS = [
+  'weapon', 'weaponClass', 'ammoType', 'damage', 'ammoBallistics',
+  'magSize', 'magAmmo', 'spareMags', 'role', 'isMG', 'mgSpec', 'mgBase',
+  'shotCostNormal', 'shotCostSuppress', 'crewRequired', 'isQJY88Operator',
+  'isOperatingQJY88', 'isRocket', 'rocketAmmo', 'currentRocketType',
+  'rocketPool', 'rpgCooldown', 'reloadingRocketType'
+];
+function cloneRocketPool(pool) { return pool ? JSON.parse(JSON.stringify(pool)) : pool; }
+function capturePrimaryLoadout(u) {
+  const out = {};
+  for (const k of PRIMARY_LOADOUT_FIELDS) out[k] = k === 'rocketPool' ? cloneRocketPool(u[k]) : u[k];
+  return out;
+}
+function applyPrimaryLoadout(u, loadout) {
+  for (const k of PRIMARY_LOADOUT_FIELDS) u[k] = k === 'rocketPool' ? cloneRocketPool(loadout[k]) : loadout[k];
+}
+function makeTakenLoadout(platform) {
+  const isQJY = platform.type === 'qjy88';
+  return {
+    weapon: platform.weapon, weaponClass: platform.weaponClass,
+    ammoType: platform.ammoType, damage: platform.damage,
+    ammoBallistics: platform.ammoBallistics,
+    magSize: platform.magSize, magAmmo: platform.magAmmo, spareMags: platform.spareMags,
+    role: platform.operatorRole || (platform.isMG ? 'mg' : 'rifle'),
+    isMG: !!platform.isMG, mgSpec: platform.mgSpec || 0, mgBase: platform.mgBase !== undefined ? platform.mgBase : 5,
+    shotCostNormal: platform.shotCostNormal !== undefined ? platform.shotCostNormal : (platform.isMG ? 5 : 3),
+    shotCostSuppress: platform.shotCostSuppress !== undefined ? platform.shotCostSuppress : (platform.isMG ? 10 : 6),
+    crewRequired: isQJY ? (platform.crewRequired || 2) : 1,
+    isQJY88Operator: isQJY, isOperatingQJY88: isQJY,
+    isRocket: !!platform.isRocket, rocketAmmo: platform.rocketAmmo || 0,
+    currentRocketType: platform.currentRocketType || null,
+    rocketPool: cloneRocketPool(platform.rocketPool), rpgCooldown: platform.isRocket ? 4 : 0,
+    reloadingRocketType: null
+  };
+}
+function switchPrimaryLoadout(unit) {
+  if (!unit || !unit.alive || !unit.loadoutTaken || !unit.loadoutOriginal) return false;
+  if (unit.usingTakenWeapon) {
+    unit.loadoutTaken = capturePrimaryLoadout(unit);
+    applyPrimaryLoadout(unit, unit.loadoutOriginal);
+    unit.usingTakenWeapon = false;
+  } else {
+    unit.loadoutOriginal = capturePrimaryLoadout(unit);
+    applyPrimaryLoadout(unit, unit.loadoutTaken);
+    unit.usingTakenWeapon = true;
+  }
+  unit.currentWeapon = 'primary';
+  log(`<span style="color:#38bdf8;">↔ ${unit.name} 切换主武器：${unit.weapon}</span>`);
+  return true;
+}
 function takeOverPlatform(unit, platform) {
   if (!canTakeOverPlatform(unit, platform)) return false;
-  unit.weapon = platform.weapon; unit.weaponClass = platform.weaponClass;
-  unit.ammoType = platform.ammoType; unit.damage = platform.damage;
-  unit.ammoBallistics = platform.ammoBallistics || unit.ammoBallistics;
-  unit.magSize = platform.magSize; unit.magAmmo = platform.magAmmo;
-  unit.spareMags = platform.spareMags;
-  if (platform.isMG) {
-    unit.isMG = true;
-    unit.mgSpec = platform.mgSpec || 0;
-    unit.mgBase = platform.mgBase;
-    unit.shotCostNormal = platform.shotCostNormal || 5;
-    unit.shotCostSuppress = platform.shotCostSuppress || 10;
-    unit.role = platform.operatorRole || 'mg';
-    unit.crewRequired = platform.type === 'qjy88' ? (platform.crewRequired || 2) : 1;
-    unit.isQJY88Operator = platform.type === 'qjy88';
-    unit.isOperatingQJY88 = platform.type === 'qjy88';
-  }
-  if (platform.isRocket) {
-    unit.isRocket = true; unit.rocketAmmo = platform.rocketAmmo;
-    unit.currentRocketType = platform.currentRocketType;
-    unit.rocketPool = platform.rocketPool;
-    unit.rpgCooldown = 4;
-    unit.role = platform.operatorRole || 'rifle';
-  }
+  if (!unit.loadoutOriginal) unit.loadoutOriginal = capturePrimaryLoadout(unit);
+  unit.loadoutTaken = makeTakenLoadout(platform);
+  applyPrimaryLoadout(unit, unit.loadoutTaken);
+  unit.usingTakenWeapon = true;
+  unit.currentWeapon = 'primary';
   unit.isOperatingHeavy = true;
   unit.hasMoved = true; unit.hasFired = true;
   platform.available = false; exposeUnit(unit);
-  log(`<span style="color:#f59e0b;font-weight:700;">▢ ${unit.name} 接管 ${platform.weapon}</span>`);
+  log(`<span style="color:#f59e0b;font-weight:700;">▢ ${unit.name} 接管 ${platform.weapon}（原武器保留）</span>`);
   return true;
 }
 
@@ -1317,8 +1356,7 @@ function tryResupply(mg) {
 function canTreat(medic, target) {
   if (!medic.alive || medic.role !== 'medic' || medic.medSupplies <= 0) return false;
   if (!target.alive || target.side !== medic.side || target === medic) return false;
-  if (!target.hasBleeding && !target.pneumothorax) return false;
-  if (target.hemostasis > 0 && !target.pneumothorax) return false;
+  if (!target.isWounded && !target.hasBleeding && !target.pneumothorax) return false;
   return hexDistance({ col: medic.col, row: medic.row }, { col: target.col, row: target.row }) <= medic.medRange;
 }
 function performTreat(medic, target) {
@@ -1333,6 +1371,20 @@ function performTreat(medic, target) {
   if (target.hasBleeding && target.hemostasis <= 0 && beginHemostasis(target)) {
     msg += did ? `；并开始止血（需静止一回合）` : `开始止血（需静止一回合）`;
     did = true;
+  }
+  if (!did) {
+    // 止血完成/正在止血时，仍可包扎残余部位伤（如下腹）：取伤得最重的部位恢复少量生命值。
+    let worst = null;
+    for (const p of BODY_PARTS) {
+      if (target.bodyHP[p] >= target.bodyMax[p] - 1e-9) continue;
+      if (!worst || target.bodyHP[p] / target.bodyMax[p] < target.bodyHP[worst] / target.bodyMax[worst]) worst = p;
+    }
+    if (worst) {
+      const before = target.bodyHP[worst];
+      target.bodyHP[worst] = Math.min(target.bodyMax[worst], before + BODY_TREAT_HEAL);
+      msg += `包扎${bodyPartLabel(worst)}，生命值 ${Math.round(before)} → ${Math.round(target.bodyHP[worst])}`;
+      did = true;
+    }
   }
   if (!did) return false;
   medic.medSupplies = Math.max(0, medic.medSupplies - 1);

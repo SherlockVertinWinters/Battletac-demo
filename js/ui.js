@@ -54,7 +54,7 @@ function updateUnitInfo() {
   let dmrHTML = '';
   if (u.role === 'marksman' && !u.isAutoDMR && u.dmrLocked) dmrHTML = `<div class="broken-line">⚠ 被锁定：无法射击</div>`;
   let operatingHTML = '';
-  if (u.isOperatingHeavy) operatingHTML = `<div class="platform-line">▢ 正在操作 ${u.weapon}</div>`;
+  if (u.isOperatingHeavy) operatingHTML = `<div class="platform-line">▢ 已接管 ${u.loadoutTaken ? u.loadoutTaken.weapon : u.weapon}${u.loadoutTaken && !u.usingTakenWeapon ? '（备用）' : ''}</div>`;
   let rocketPoolHTML = '';
   if (u.isRocket && u.rocketPool) {
     const poolStr = Object.entries(u.rocketPool).map(([k,v]) => `${k} ×${v}`).join(' | ');
@@ -97,6 +97,12 @@ function updateUnitInfo() {
       const priLabel = u.isRocket ? `${u.weapon} ×${u.rocketAmmo}` : u.weapon;
       weaponSwitchHTML = `<button id="switchWeaponBtn" style="width:100%;margin-top:6px;background:#a16207;padding:6px;font-size:11px;">切换至 ${priLabel}</button>`;
     }
+  }
+  let loadoutSwitchHTML = '';
+  if (u.side === 'blue' && u.loadoutTaken && u.loadoutOriginal) {
+    const targetWeapon = u.usingTakenWeapon ? u.loadoutOriginal.weapon : u.loadoutTaken.weapon;
+    const label = u.usingTakenWeapon ? `切换至原武器 ${targetWeapon}` : `切换至接管武器 ${targetWeapon}`;
+    loadoutSwitchHTML = `<button id="switchLoadoutBtn" style="width:100%;margin-top:6px;background:#7c3aed;padding:6px;font-size:11px;">${label}</button>`;
   }
   let modeBtns = '';
   if (u.side === 'blue' && u.shockLevel !== 1 && !u.isBroken && !(u.isRocket && u.currentWeapon === 'primary') && !(u.hasSecondaryWeapon && u.currentWeapon === 'secondary')) {
@@ -156,7 +162,7 @@ function updateUnitInfo() {
     })()}
     ${ammoHTML}${grenadeHTML}
     ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${woundHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
-    ${weaponSwitchHTML}${modeBtns}${treatBtn}${fireBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
+    ${weaponSwitchHTML}${loadoutSwitchHTML}${modeBtns}${treatBtn}${fireBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
     ${u.isBurning ? `<div class="broken-line">🔥 着火中（还剩 ${u.burnRounds} 回合）：失控、无法行动与还击；每回合 −${FIRE_BURN_DPS}HP、SAN−${FIRE_BURN_SAN}。需要战友花行动扑灭</div>` : ''}
     ${bodyHTML}
     <div><span>压制:</span> ${sup.name === '无' ? '无' : sup.name + ' 级'}</div>
@@ -192,6 +198,8 @@ function updateUnitInfo() {
   const fob = document.getElementById('fireOutBtn');
   if (fob && burningAlly) fob.onclick = () => { helpExtinguish(game.selected, burningAlly); updateUnitInfo(); render(); };
   const sw = document.getElementById('switchWeaponBtn');
+  const slb = document.getElementById('switchLoadoutBtn');
+  if (slb) slb.onclick = () => { if (game.selected && game.selected.side === 'blue') { switchPrimaryLoadout(game.selected); updateUnitInfo(); } };
   if (sw) sw.onclick = () => { if (game.selected && game.selected.side === 'blue') { game.selected.currentWeapon = game.selected.currentWeapon === 'primary' ? 'secondary' : 'primary'; updateUnitInfo(); } };
 }
 
