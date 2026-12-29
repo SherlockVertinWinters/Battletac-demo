@@ -159,7 +159,16 @@ class Unit {
   constructor(name, side, col, row, opts = {}) {
     this.name = name; this.side = side;
     this.col = col; this.row = row;
-    this.hp = opts.hp || 100;
+    const bodyScale = opts.hp ? opts.hp / 100 : 1;
+    this.bodyMax = {}; this.bodyHP = {}; this.bodyBleeding = {};
+    for (const part of BODY_PARTS) {
+      this.bodyMax[part] = BODY_PART_MAX[part] * bodyScale;
+      this.bodyHP[part] = this.bodyMax[part];
+      this.bodyBleeding[part] = false;
+    }
+    this.pneumothorax = false;
+    this.hemostasis = 0;
+    this.hemostasisAnchor = null;
     this.rank = opts.rank || '';
     this.rankGrade = getRankGrade(this.rank);
     this.sanMax = this.rankGrade ? SAN_BY_RANK_GRADE[this.rankGrade] : (opts.sanMax || 60);
@@ -193,11 +202,6 @@ class Unit {
     this.medRange = 1;
     this.hasTreated = false;
     this.firstAidKit = 1;
-    this.stoppedBleeding = false;
-    // 医护兵救护流程：aidRounds > 0 表示还在两轮观察期内，aidStage 0→1→2 记录恢复阶段
-    this.aidRounds = 0;
-    this.aidStage = 0;
-    this.aidAnchor = null;
     this.isReinforcement = opts.isReinforcement || false;
     this.crewRequired = opts.crewRequired || 1;
     this.suppressValue = opts.suppressValue || (this.isMG ? 5 : 3);
@@ -280,24 +284,26 @@ class Unit {
     this.isConfigurable = opts.isConfigurable || false;
     this.configKey = opts.configKey || null;
   }
-  get healthLevel() {
-    if (this.hp >= 80) return 'V';
-    if (this.hp >= 60) return 'IV';
-    if (this.hp >= 40) return 'III';
-    if (this.hp >= 20) return 'II';
-    return 'I';
-  }
-  get healthLevelName() { return { V:'健康', IV:'轻伤', III:'中度伤', II:'重伤', I:'阵亡' }[this.healthLevel]; }
-  get isWounded() { return this.hp < 80; }
-  get aidEffectStage() {
-    // 救护期间一旦离开治疗时所在的格子，效果立即失效
-    if (this.aidRounds > 0 && this.aidAnchor && (this.aidAnchor.col !== this.col || this.aidAnchor.row !== this.row)) return 0;
-    return this.aidStage;
-  }
+  get woundedBodyParts() { return BODY_PARTS.filter(p => this.bodyHP[p] < this.bodyMax[p] - 1e-9); }
+  get bleedingBodyParts() { return BODY_PARTS.filter(p => this.bodyBleeding[p]); }
+  get hasBleeding() { return this.bleedingBodyParts.length > 0; }
+  get bodyTotalHP() { return BODY_PARTS.reduce((s, p) => s + Math.max(0, this.bodyHP[p]), 0); }
+  get bodyTotalMaxHP() { return BODY_PARTS.reduce((s, p) => s + this.bodyMax[p], 0); }
+  get vitality() { return this.bodyTotalMaxHP > 0 ? Math.max(0, this.bodyTotalHP / this.bodyTotalMaxHP) : 0; }
+  get isWounded() { return this.woundedBodyParts.length > 0; }
+  get isDeadByWounds() { return BODY_LETHAL_PARTS.some(p => this.bodyHP[p] <= 0); }
   get woundAccuracyMod() {
-    if (this.healthLevel === 'IV') return 0.8;
-    if (this.healthLevel === 'III') return this.aidEffectStage >= 2 ? 0.75 : 0.5;
-    return 1;
+    let mod = 1;
+    const injuredArms = ['armL', 'armR'].filter(p => this.bodyHP[p] < this.bodyMax[p]);
+    if (injuredArms.length === 1) mod *= BODY_ARM_SINGLE_ACC_MOD;
+    else if (injuredArms.length === 2) mod *= BODY_ARM_BOTH_ACC_MOD;
+    for (const p of injuredArms) if (this.bodyHP[p] <= 0) mod *= BODY_ARM_DISABLED_ACC_MOD;
+    if (this.bodyHP.abdomen < this.bodyMax.abdomen) {
+      mod *= (this.bodyHP.abdomen / this.bodyMax.abdomen < BODY_ABDOMEN_SEVERE_RATIO)
+        ? BODY_ABDOMEN_SEVERE_ACC_MOD : BODY_ABDOMEN_ACC_MOD;
+    }
+    if (this.pneumothorax) mod *= PNEUMOTHORAX_ACC_MOD;
+    return mod;
   }
   get isHeavyMG() { return this.isMG && this.mgBase >= HEAVY_MG_THRESHOLD; }
   get suppressionLevel() {
@@ -321,15 +327,17 @@ class Unit {
   get effectiveMoveRange() {
     const t = TERRAIN[this.col] ? TERRAIN[this.col][this.row] : 0;
     let base = this.moveRange + (t === 1 ? 1 : 0);
-    const lvl = this.healthLevel;
-    if (lvl === 'IV') base = Math.max(1, base - 1);
-    else if (lvl === 'III') base = Math.max(1, Math.floor(base / 2));
-    else if (lvl === 'II') base = 1;
-    // 救护第一阶段：III 级伤员有效移动力 +1（最高不超过该单位基础移动力）
-    if (lvl === 'III' && this.aidEffectStage >= 1) base = Math.min(this.moveRange, base + 1);
+    for (const p of ['legL', 'legR']) {
+      if (this.bodyHP[p] < this.bodyMax[p]) base -= 1;
+      if (this.bodyHP[p] <= 0) base -= 1;
+    }
+    const abdomenRatio = this.bodyHP.abdomen / this.bodyMax.abdomen;
+    if (abdomenRatio < 1) base -= 1;
+    if (abdomenRatio < BODY_ABDOMEN_SEVERE_RATIO) base -= 1;
+    if (this.pneumothorax) base -= 1;
     if (this.shockLevel === 1) base = Math.max(1, Math.floor(base / 2));
     else if (this.shockLevel === 2) base = Math.max(1, Math.floor(base * 0.7));
-    return base;
+    return Math.max(1, base);
   }
   get shotCost() {
     if (this.role === 'marksman') {
@@ -373,9 +381,8 @@ class Unit {
     }
     return this.magAmmo === 0 && this.spareMags === 0;
   }
-  get canAct() { return this.healthLevel !== 'II'; }
+  get canAct() { return true; }
   get canFire() {
-    if (this.healthLevel === 'II') return false;
     if (this.shockLevel === 1) return false;
     if (this.isBroken) return false;
     if (this.role === 'marksman' && !this.isAutoDMR) {
@@ -554,16 +561,16 @@ function processFireZones() {
       if (hexDistance({ col: u.col, row: u.row }, { col: z.col, row: z.row }) <= z.radius) { inZone = true; break; }
     }
     if (inZone) {
-      u.hp -= FIRE_DAMAGE_PER_ROUND; u.stoppedBleeding = false; clampTutorialHP(u);
+      const fireRes = applyBodyDamage(u, FIRE_DAMAGE_PER_ROUND, { cause: 'fire', noHead: true });
       u.suppression = Math.min(150, u.suppression + 8);
       u.burnRounds = FIRE_BURN_ROUNDS;
       exposeUnit(u, false);
-      log(`<span style="color:#f97316;">🔥 ${u.name} 被火舌吞没 -${FIRE_DAMAGE_PER_ROUND}HP，身上着火（${FIRE_BURN_ROUNDS} 回合）</span>`);
-      if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); continue; }
+      log(`<span style="color:#f97316;">🔥 ${u.name} 被火舌吞没 -${FIRE_DAMAGE_PER_ROUND}HP【${fireRes.label}】，身上着火（${FIRE_BURN_ROUNDS} 回合）</span>${fireRes.dead ? ' 阵亡！' : ''}`);
+      if (fireRes.dead) continue;
       continue;   // 当回合只结算火区，着火从下一回合开始跳
     }
     if (u.burnRounds > 0) {
-      u.hp -= FIRE_BURN_DPS; u.stoppedBleeding = false; clampTutorialHP(u);
+      const burnRes = applyBodyDamage(u, FIRE_BURN_DPS, { cause: 'fire', noHead: true });
       u.san = Math.max(0, u.san - FIRE_BURN_SAN);
       u.suppression = Math.min(150, u.suppression + FIRE_BURN_SUPPRESSION);
       u.burnRounds--;                                  // 自己打滚灭火
@@ -572,8 +579,8 @@ function processFireZones() {
         o.alive && o.side === u.side && o !== u && !o.isBroken && hexDistance({ col: u.col, row: u.row }, { col: o.col, row: o.row }) <= 1);
       if (helped && u.burnRounds > 0) u.burnRounds--;
       exposeUnit(u, false);
-      log(`<span style="color:#f97316;">🔥 ${u.name} 在地上打滚 -${FIRE_BURN_DPS}HP / SAN-${FIRE_BURN_SAN}${helped ? '（战友帮忙拍打）' : ''}，剩 ${u.burnRounds} 回合</span>`);
-      if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); continue; }
+      log(`<span style="color:#f97316;">🔥 ${u.name} 在地上打滚 -${FIRE_BURN_DPS}HP【${burnRes.label}】 / SAN-${FIRE_BURN_SAN}${helped ? '（战友帮忙拍打）' : ''}，剩 ${u.burnRounds} 回合</span>`);
+      if (burnRes.dead) continue;
       if (u.burnRounds === 0) log(`<span style="color:#94a3b8;">${u.name} 身上的火终于灭了</span>`);
     }
   }
@@ -646,9 +653,11 @@ function applyStrikeDamage(strike) {
         for (const t of targets) {
           let dmg = cfg.dmgByRing[cell.ring];
           dmg *= 1 + (Math.random() * 2 - 1) * cfg.variance;
-          t.hp -= dmg; t.stoppedBleeding = false; clampTutorialHP(t); exposeUnit(t, false);
-          let sub = `<span style="color:#fca5a5;">${t.name} 被榴霰弹覆盖 -${Math.round(dmg)}HP</span>`;
-          if (t.hp < DEATH_THRESHOLD) { onUnitDeath(t); sub += ` 阵亡！`; }
+          const hitRes = applyBodyDamage(t, dmg, { cause: 'explosion', noHead: true });
+          exposeUnit(t, false);
+          let sub = `<span style="color:#fca5a5;">${t.name} 被榴霰弹覆盖 -${Math.round(dmg)}HP【${hitRes.label}】</span>`;
+          if (hitRes.pneumothorax) sub += ` 🫁 创伤性气胸！`;
+          if (hitRes.dead) sub += ` 阵亡！`;
           log(sub);
         }
       }
@@ -670,12 +679,14 @@ function applyStrikeDamage(strike) {
       const targets = game.units.filter(u => u.alive && u.side !== callerSide && u.col === cell.col && u.row === cell.row);
       for (const t of targets) {
         const dmg = hits * cfg.dmgPerHit * cell.mult;
-        t.hp -= dmg; t.stoppedBleeding = false; clampTutorialHP(t); exposeUnit(t, false);
+        const hitRes = applyBodyDamage(t, dmg, { cause: 'explosion', noHead: true });
+        exposeUnit(t, false);
         t.suppression = Math.min(150, t.suppression + cell.sup);
         const newLv = t.suppressionLevel;
         if (newLv.level >= 3) t.san = Math.max(0, t.san - newLv.sanDrain);
-        let sub = `<span style="color:#fca5a5;">${t.name} 被${cell.mult < 1 ? '贯穿' : '命中'} -${Math.round(dmg)}HP</span>`;
-        if (t.hp < DEATH_THRESHOLD) { onUnitDeath(t); sub += ` 阵亡！`; }
+        let sub = `<span style="color:#fca5a5;">${t.name} 被${cell.mult < 1 ? '贯穿' : '命中'} -${Math.round(dmg)}HP【${hitRes.label}】</span>`;
+        if (hitRes.pneumothorax) sub += ` 🫁 创伤性气胸！`;
+        if (hitRes.dead) sub += ` 阵亡！`;
         log(sub);
       }
     }
@@ -703,8 +714,9 @@ function applyStrikeDamage(strike) {
     const totalDmg = hits * cfg.dmgPerHit;
     const dmgPerTarget = totalDmg / killTargets.length;
     for (const t of killTargets) {
-      t.hp -= dmgPerTarget; t.stoppedBleeding = false; clampTutorialHP(t);
-      if (t.hp < DEATH_THRESHOLD) onUnitDeath(t);
+      const hitRes = applyBodyDamage(t, dmgPerTarget, { cause: 'explosion', noHead: true });
+      if (hitRes && hitRes.pneumothorax) log(`<span style="color:#fca5a5;">🫁 ${t.name} 创伤性气胸！</span>`);
+      if (hitRes && hitRes.dead) log(`<span style="color:#fca5a5;">${t.name} 阵亡！</span>`);
     }
     log(`<span style="color:#a16207;">▢ 命中区：火力覆盖，区域内敌人受创</span>`);
   } else {
@@ -832,10 +844,6 @@ function isInAnyMark(col, row, side) {
   return null;
 }
 
-function clampTutorialHP(u) {
-  if (game.isTutorial && u.side === 'blue' && u.alive && u.hp < TUTORIAL_HP_FLOOR) u.hp = TUTORIAL_HP_FLOOR;
-}
-
 function buildMedicTemplate(squad, side) {
   if (!squad) return MEDIC_TEMPLATES[side];
   const candidates = squad.units.filter(u => {
@@ -889,7 +897,8 @@ function checkMedicCall(side) {
     if (call.turnsLeft <= 0) { spawnMedic(side); call.pending = false; call.done = true; }
     return;
   }
-  const hasCritical = game.units.some(u => u.alive && u.side === side && u.role !== 'medic' && (u.healthLevel === 'III' || u.healthLevel === 'II'));
+  const hasCritical = game.units.some(u => u.alive && u.side === side && u.role !== 'medic' &&
+    (u.hasBleeding || u.pneumothorax || u.vitality < 0.65));
   if (hasCritical) { call.pending = true; call.turnsLeft = 1; }
 }
 function removeExhaustedMedics() {
@@ -980,16 +989,148 @@ function aiBlindFireAtSniper(u) {
     if (sniperUnit) {
       let dmg = u.damage * 0.5;
       if (u.attackMultiplier) dmg *= u.attackMultiplier.dmg;
-      sniperUnit.hp -= dmg; sniperUnit.stoppedBleeding = false; clampTutorialHP(sniperUnit); exposeUnit(sniperUnit, false);
-      if (sniperUnit.hp < DEATH_THRESHOLD) { onUnitDeath(sniperUnit); log(`<span style="color:#f87171;">盲射击毙狙击手！</span>`); }
+      const blindRes = applyBodyDamage(sniperUnit, dmg, { cause: 'bullet', ballistics: u.ammoBallistics });
+      exposeUnit(sniperUnit, false);
+      if (blindRes && blindRes.dead) log(`<span style="color:#f87171;">盲射击毙狙击手！</span>`);
     }
   }
   return true;
 }
 
+// ============ 七部位受伤 / 流血 / 止血 ============
+function bodyPartLabel(part) { return BODY_PART_LABEL[part] || part; }
+function rollBodyPart(noHead) {
+  let total = 0;
+  for (const p of BODY_PARTS) if (!(noHead && p === 'head')) total += BODY_HIT_WEIGHTS[p];
+  let r = Math.random() * total;
+  for (const p of BODY_PARTS) {
+    if (noHead && p === 'head') continue;
+    r -= BODY_HIT_WEIGHTS[p];
+    if (r < 0) return p;
+  }
+  return noHead ? 'thorax' : 'head';
+}
+function isPistolBallistic(ballistics) {
+  const s = String(ballistics || '').toLowerCase();
+  return BODY_PISTOL_BALLISTICS.some(x => s === x.toLowerCase());
+}
+function cancelHemostasis(u, reason) {
+  if (!u || u.hemostasis <= 0) return false;
+  u.hemostasis = 0; u.hemostasisAnchor = null;
+  log(`<span style="color:#f87171;">【止血中断】</span>${u.name}${reason || '在止血完成前移动，伤口崩开，继续流血'}`);
+  return true;
+}
+function beginHemostasis(u) {
+  if (!u || !u.alive || !u.hasBleeding || u.hemostasis > 0) return false;
+  u.hemostasis = 1;
+  u.hemostasisAnchor = { col: u.col, row: u.row };
+  return true;
+}
+function onUnitMoved(u) {
+  if (!u || !u.alive || u.hemostasis <= 0) return false;
+  return cancelHemostasis(u);
+}
+function pneumothoraxChance(target) {
+  const loss = 1 - Math.max(0, target.bodyHP.thorax) / target.bodyMax.thorax;
+  return Math.min(PNEUMOTHORAX_MAX_CHANCE,
+    PNEUMOTHORAX_BASE_CHANCE + PNEUMOTHORAX_LOSS_CHANCE * Math.max(0, loss));
+}
+function applyBodyDamage(target, amount, opts = {}) {
+  if (!target || !target.alive || amount <= 0) return null;
+  const cause = opts.cause || 'bullet';
+  const part = opts.part || rollBodyPart(!!opts.noHead);
+  const before = target.bodyHP[part];
+  let applied = amount;
+  let headshot = false;
+  // 步枪弹及以上口径直击头部：直接击毙。手枪弹按普通部位伤害计算，有机会存活。
+  if (part === 'head' && cause === 'bullet' && !opts.noHead && !isPistolBallistic(opts.ballistics)) {
+    applied = Math.max(applied, before);
+    headshot = true;
+  }
+  const primary = Math.min(applied, before);
+  if (primary > 0) {
+    target.bodyHP[part] = Math.max(0, before - primary);
+    target.bodyBleeding[part] = true;
+    if (target.hemostasis > 0 && !opts.keepHemostasis) cancelHemostasis(target, '再次中弹，止血中断');
+  }
+  const result = {
+    part, label: bodyPartLabel(part), applied, primary, before,
+    after: target.bodyHP[part], headshot, pneumothorax: false,
+    overflow: null, dead: false
+  };
+  if (part === 'thorax' && primary > 0 && !target.pneumothorax &&
+      opts.triggerPneumothorax !== false && cause !== 'bleed' && cause !== 'pneumothorax') {
+    const chance = pneumothoraxChance(target);
+    if (Math.random() < chance) {
+      target.pneumothorax = true;
+      result.pneumothorax = true;
+    }
+  }
+  // 四肢已被打空时，后续伤害溢出到对应的躯干部位。
+  const overflowParent = BODY_OVERFLOW_PARENT[part];
+  if (overflowParent && target.alive) {
+    const excess = applied - primary;
+    if (excess > 0.001) {
+      result.overflow = applyBodyDamage(target, excess, { ...opts, part: overflowParent });
+    }
+  }
+  if (target.isDeadByWounds && target.alive) {
+    if (game.isTutorial && target.side === 'blue') {
+      // 教程沿用“己方不会真正死亡”的规则
+      for (const p of BODY_PARTS) if (target.bodyHP[p] < 1) target.bodyHP[p] = 1;
+    } else {
+      onUnitDeath(target);
+    }
+  }
+  result.after = target.bodyHP[part];
+  result.dead = !target.alive;
+  return result;
+}
+function tickBodyWounds() {
+  for (const u of game.units) {
+    if (!u.alive) continue;
+    const bleeding = u.bleedingBodyParts;
+    for (const p of bleeding) {
+      if (!u.alive) break;
+      const res = applyBodyDamage(u, BODY_BLEED_PER_ROUND[p], {
+        part: p, cause: 'bleed', triggerPneumothorax: false, keepHemostasis: true
+      });
+      if (!res) continue;
+      log(`<span style="color:#f87171;">🩸 ${u.name} ${res.label}流血 -${Math.round(res.primary)}HP</span>${res.dead ? ' 阵亡！' : ''}`);
+    }
+    if (!u.alive) continue;
+    if (u.pneumothorax) {
+      const res = applyBodyDamage(u, PNEUMOTHORAX_DAMAGE, {
+        part: 'thorax', cause: 'pneumothorax', triggerPneumothorax: false, keepHemostasis: true
+      });
+      if (res) log(`<span style="color:#f87171;">🫁 ${u.name} 气胸恶化，胸部 -${Math.round(res.primary)}HP</span>${res.dead ? ' 阵亡！' : ''}`);
+    }
+    if (!u.alive) continue;
+    // 止血中：静止满一回合才完成；期间移动/再次中弹都会中断。
+    if (u.hemostasis > 0) {
+      if (u.hemostasisAnchor && (u.hemostasisAnchor.col !== u.col || u.hemostasisAnchor.row !== u.row)) {
+        cancelHemostasis(u);
+      } else {
+        u.hemostasis = 0; u.hemostasisAnchor = null;
+        for (const p of BODY_PARTS) u.bodyBleeding[p] = false;
+        log(`<span style="color:#22c55e;">【止血完成】</span>${u.name} 已停止流血`);
+      }
+    }
+    // 没有医护兵时，单兵急救包会在回合末自动开始止血，但仍要静止一回合。
+    if (u.alive && u.hasBleeding && u.hemostasis <= 0 && u.firstAidKit > 0) {
+      u.firstAidKit--;
+      beginHemostasis(u);
+      log(`<span style="color:#22c55e;">【止血中】</span>${u.name} 使用单兵急救包；需保持不动到回合结束`);
+    }
+  }
+}
+
 function onUnitDeath(u) {
   if (!u.alive) return;
-  if (game.isTutorial && u.side === 'blue') { u.hp = TUTORIAL_HP_FLOOR; return; }
+  if (game.isTutorial && u.side === 'blue') {
+    for (const p of BODY_PARTS) if (u.bodyHP[p] < 1) u.bodyHP[p] = 1;
+    return;
+  }
   if (u.isQJY88Operator || u.weapon === 'QJY-88') {
     game.droppedWeapons.push({
       col: u.col, row: u.row, side: u.side, available: true,
@@ -1028,7 +1169,8 @@ function onUnitDeath(u) {
     });
     log(`<span style="color:#f59e0b;font-weight:700;">▢ ${u.name} 阵亡，${u.weapon} 留在原地</span>`);
   }
-  u.alive = false; u.hp = 0;
+  u.alive = false;
+  for (const p of BODY_PARTS) u.bodyHP[p] = 0;
   u.hasMoved = true; u.hasFired = true;
   u.suppression = 0; u.fireMode = 'normal';
   if (game.selected === u) { game.selected = null; game.highlights = []; game.pendingAction = null; game.throwMode = false; game.callArmorMode = false; game.groundFireMode = false; game.markMode = false; }
@@ -1144,7 +1286,7 @@ function checkTutorialVictory() {
     case 'grenadeKill': achieved = reds.length < game._tutInitRedCount; msg = '已成功用投掷物击杀敌人。'; break;
     case 'crashAndRecover': achieved = game._tutSawBroken && blues.some(b => !b.isBroken && b.san > b.sanMax * BROKEN_THRESHOLD); msg = '崩溃单位已恢复。'; break;
     case 'snipeKill': achieved = reds.length < game._tutInitRedCount; msg = '狙击击杀成功。'; break;
-    case 'armorHit2': achieved = game._tutArmorHits >= 2 || reds.some(r => r.hp < 100); msg = '载具支援命中目标。'; break;
+    case 'armorHit2': achieved = game._tutArmorHits >= 2 || reds.some(r => r.isWounded || !r.alive); msg = '载具支援命中目标。'; break;
     case 'stealthKill': achieved = reds.length < game._tutInitRedCount; msg = '隐蔽击杀成功。'; break;
     case 'destroyWallKill': achieved = reds.length === 0; msg = '矮墙已被摧毁，敌人已消灭。'; break;
     case 'mgKill2': achieved = (game._tutInitRedCount - reds.length) >= 2; msg = '机枪协作击杀 2 人完成。'; break;
@@ -1175,56 +1317,24 @@ function tryResupply(mg) {
 function canTreat(medic, target) {
   if (!medic.alive || medic.role !== 'medic' || medic.medSupplies <= 0) return false;
   if (!target.alive || target.side !== medic.side || target === medic) return false;
-  if (target.healthLevel === 'V' || target.healthLevel === 'I') return false;
-  if (target.healthLevel === 'III' && (target.aidRounds > 0 || target.aidStage >= 2)) return false;
+  if (!target.hasBleeding && !target.pneumothorax) return false;
+  if (target.hemostasis > 0 && !target.pneumothorax) return false;
   return hexDistance({ col: medic.col, row: medic.row }, { col: target.col, row: target.row }) <= medic.medRange;
-}
-function cancelMedicAid(u, reason) {
-  if (!u || u.aidRounds <= 0) return false;
-  u.aidRounds = 0; u.aidStage = 0; u.aidAnchor = null;
-  log(`<span style="color:#f87171;">【救护中断】</span>${u.name}${reason || '在救护期间移动，医护兵提供的治疗效果消失'}`);
-  return true;
-}
-function onUnitMoved(u) {
-  if (!u || !u.alive || u.aidRounds <= 0) return false;
-  return cancelMedicAid(u);
-}
-function tickMedicAid() {
-  for (const u of game.units) {
-    if (!u.alive || u.aidRounds <= 0) continue;
-    if (u.aidAnchor && (u.aidAnchor.col !== u.col || u.aidAnchor.row !== u.row)) {
-      cancelMedicAid(u);
-      continue;
-    }
-    if (u.healthLevel !== 'III') {
-      cancelMedicAid(u, '的伤情发生变化，救护中断');
-      continue;
-    }
-    u.aidRounds--;
-    if (u.aidRounds === 1) {
-      u.aidStage = 1;
-      log(`<span style="color:#22c55e;">【救护】</span>${u.name} 行动能力部分恢复（有效移动力 +1）`);
-    } else if (u.aidRounds === 0) {
-      u.aidStage = 2;
-      u.stoppedBleeding = true;
-      log(`<span style="color:#22c55e;">【救护】</span>${u.name} 救护完成：命中恢复至 ×0.75，已止血`);
-    }
-  }
 }
 function performTreat(medic, target) {
   if (!medic.alive || !target.alive) return false;
-  const lvl = target.healthLevel;
   let msg = `${medic.name} 治疗 ${target.name}：`;
-  if (lvl === 'II') {
-    target.hp = 40; target.stoppedBleeding = true;
-    target.aidRounds = 0; target.aidStage = 0; target.aidAnchor = null;
-    msg += `II → III`;
-  } else if (lvl === 'III') {
-    target.aidRounds = 2; target.aidStage = 0; target.aidAnchor = { col: target.col, row: target.row };
-    msg += `开始救护（1回合后恢复部分行动力，2回合后恢复部分命中并止血；期间移动会中断）`;
-  } else if (lvl === 'IV') {
-    target.hp = 80; target.stoppedBleeding = true; msg += `IV → V`;
+  let did = false;
+  if (target.pneumothorax) {
+    target.pneumothorax = false;
+    msg += `胸腔减压，解除气胸`;
+    did = true;
   }
+  if (target.hasBleeding && target.hemostasis <= 0 && beginHemostasis(target)) {
+    msg += did ? `；并开始止血（需静止一回合）` : `开始止血（需静止一回合）`;
+    did = true;
+  }
+  if (!did) return false;
   medic.medSupplies = Math.max(0, medic.medSupplies - 1);
   medic.hasTreated = true; medic.hasFired = true;
   log(`<span style="color:#22c55e;">${msg}</span>`);

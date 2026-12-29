@@ -8,8 +8,28 @@
 const M_PER_HEX = 15;
 const hexesForMeters = (m) => Math.max(1, Math.round(m / M_PER_HEX));
 
-const DEATH_THRESHOLD = 20;
-const TUTORIAL_HP_FLOOR = 40;
+// ============ 七部位受伤模型 ============
+const BODY_PARTS = ['head', 'thorax', 'abdomen', 'armL', 'armR', 'legL', 'legR'];
+const BODY_PART_LABEL = { head: '头', thorax: '胸', abdomen: '下腹', armL: '左臂', armR: '右臂', legL: '左腿', legR: '右腿' };
+// AB 原版为 440（头35/胸85/腹70/臂60/腿65）。本作一次射击结算是一串点射的聚合伤害，
+// 若照搬会让击倒所需命中约翻倍；按 80% 微调为 352，保持部位比例。
+const BODY_PART_MAX = { head: 28, thorax: 68, abdomen: 56, armL: 48, armR: 48, legL: 52, legR: 52 };
+const BODY_HIT_WEIGHTS = { head: 5, thorax: 22, abdomen: 15, armL: 15, armR: 15, legL: 14, legR: 14 };
+const BODY_LETHAL_PARTS = ['head', 'thorax', 'abdomen'];
+const BODY_BLEED_PER_ROUND = { head: 2, thorax: 3, abdomen: 3, armL: 2, armR: 2, legL: 2, legR: 2 };
+const BODY_OVERFLOW_PARENT = { armL: 'thorax', armR: 'thorax', legL: 'abdomen', legR: 'abdomen' };
+const BODY_ARM_SINGLE_ACC_MOD = 0.85;
+const BODY_ARM_BOTH_ACC_MOD = 0.70;
+const BODY_ARM_DISABLED_ACC_MOD = 0.80;
+const BODY_ABDOMEN_ACC_MOD = 0.90;
+const BODY_ABDOMEN_SEVERE_ACC_MOD = 0.80;
+const BODY_ABDOMEN_SEVERE_RATIO = 0.5;
+const PNEUMOTHORAX_BASE_CHANCE = 0.10;
+const PNEUMOTHORAX_LOSS_CHANCE = 0.40;
+const PNEUMOTHORAX_MAX_CHANCE = 0.50;
+const PNEUMOTHORAX_DAMAGE = 3;
+const PNEUMOTHORAX_ACC_MOD = 0.80;
+const BODY_PISTOL_BALLISTICS = ['9x19', '9×19', '9mm', '.45', '.45ACP'];
 const BLIND_FIRE_RANGE = hexesForMeters(120);   // 8 格
 const HEAVY_MG_THRESHOLD = 7;
 const HEAVY_MG_PENETRATE_RANGE = 2;

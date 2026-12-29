@@ -15,24 +15,22 @@ function updateUnitInfo() {
   if (wallCount > 0) coverTxt = `矮墙 ×${wallCount}（仅挡特定方向）`;
   else if (TERRAIN[u.col] && TERRAIN[u.col][u.row] === 1) coverTxt = '道路（最低掩体）';
   const moveBonus = (TERRAIN[u.col] && TERRAIN[u.col][u.row] === 1) ? ' +1' : '';
-  const hl = u.healthLevel;
-  const hlBadge = `<span class="health-badge hl-${hl.toLowerCase()}">${hl}级 · ${u.healthLevelName}</span>`;
+  const isHurt = u.isWounded;
+  const hlBadge = `<span class="health-badge" style="background:${isHurt ? '#78350f' : '#14532d'};color:#f8fafc;">${isHurt ? '负伤' : '完好'}</span>`;
+  let bodyHTML = `<div style="margin-top:6px;"><span>身体部位:</span> <span style="color:#94a3b8;font-size:11px;">总 ${Math.round(u.bodyTotalHP)} / ${Math.round(u.bodyTotalMaxHP)}</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:11px;margin-top:3px;">`;
+  for (const p of BODY_PARTS) {
+    const hp = Math.max(0, u.bodyHP[p]);
+    const color = hp <= 0 ? '#64748b' : hp < u.bodyMax[p] - 1e-9 ? '#fb923c' : '#cbd5e1';
+    bodyHTML += `<div style="color:${color};">${bodyPartLabel(p)} ${Math.round(hp)}/${Math.round(u.bodyMax[p])}${u.bodyBleeding[p] ? ' 🩸' : ''}${p === 'thorax' && u.pneumothorax ? ' 🫁' : ''}</div>`;
+  }
+  bodyHTML += '</div></div>';
   let woundHTML = '';
-  if (hl === 'III') {
-    woundHTML = `<div class="shock-line" style="color:#fb923c;">🩸 III级伤：命中 ×${u.woundAccuracyMod.toFixed(2)} · ${u.aidEffectStage >= 1 ? '移动力已部分恢复（+1）' : '有效移动力减半'}</div>`;
-  } else if (hl === 'IV') {
-    woundHTML = `<div class="shock-line" style="color:#fb923c;">🩸 IV级伤：命中 ×${u.woundAccuracyMod.toFixed(2)} · 有效移动力 −1</div>`;
+  if (u.isWounded || u.pneumothorax) {
+    woundHTML += `<div class="shock-line" style="color:#fb923c;">🎯 部位减益：命中 ×${u.woundAccuracyMod.toFixed(2)} · 有效移动力 ${u.effectiveMoveRange}</div>`;
   }
-  let aidHTML = '';
-  if (hl === 'III' && u.aidRounds > 0) {
-    if (u.aidRounds === 2) {
-      aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护中（2）：下回合恢复部分行动力；2回合后命中 ×0.75 并止血。期间移动会中断</div>`;
-    } else {
-      aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护中（1）：有效移动力 +1；再等 1 回合命中 ×0.75 并止血。期间移动会中断</div>`;
-    }
-  } else if (hl === 'III' && u.aidEffectStage >= 2) {
-    aidHTML = `<div class="shock-line" style="color:#4ade80;">✚ 救护完成：命中 ×0.75、已止血；移动力保持 +1</div>`;
-  }
+  if (u.hasBleeding) woundHTML += `<div class="shock-line" style="color:#f87171;">🩸 流血中：${u.bleedingBodyParts.map(bodyPartLabel).join('、')}</div>`;
+  if (u.pneumothorax) woundHTML += `<div class="shock-line" style="color:#f87171;">🫁 创伤性气胸：每回合胸部 −3 · 命中 ×0.80 · 移动 −1</div>`;
+  if (u.hemostasis > 0) woundHTML += `<div class="shock-line" style="color:#4ade80;">⏳ 止血中：保持不动到回合结束即可止血；提前移动伤口会崩开</div>`;
   let supplyHTML = '';
   if (u.role === 'ammo' && !u.isOperatingQJY88) supplyHTML = `<div class="supply-line"><span>补给箱</span><span class="val ${u.supplyBoxes > 0 ? 'ammo-ok' : 'ammo-warn'}">×${u.supplyBoxes} · ${u.supplyBoxType || '—'}</span></div>`;
   let crewHTML = '';
@@ -42,7 +40,7 @@ function updateUnitInfo() {
   }
   let medHTML = '';
   if (u.role === 'medic') medHTML = `<div class="med-line"><span>医疗物资</span><span class="val ${u.medSupplies > 0 ? 'ammo-ok' : 'ammo-warn'}">×${u.medSupplies}</span></div>`;
-  else medHTML = `<div class="med-line"><span>单兵急救包</span><span class="val ${u.firstAidKit > 0 ? 'ammo-ok' : 'ammo-warn'}">×${u.firstAidKit} ${u.stoppedBleeding ? '（已止血）' : ''}</span></div>`;
+  else medHTML = `<div class="med-line"><span>单兵急救包</span><span class="val ${u.firstAidKit > 0 ? 'ammo-ok' : 'ammo-warn'}">×${u.firstAidKit} ${u.hemostasis > 0 ? '（止血中）' : u.hasBleeding ? (u.firstAidKit > 0 ? '（流血中 · 回合末自动止血）' : '（流血中）') : ''}</span></div>`;
   let pairHTML = '';
   const pb = getPairBonus(u);
   if (u.team === 'mg' && (u.role === 'mg' || u.role === 'assist')) {
@@ -157,10 +155,10 @@ function updateUnitInfo() {
       return `<div class="weapon-box"><div><div class="wname">${u.weapon}</div><div class="wammo">${u.ammoType} · 伤害 ${u.damage}</div>${u.weaponClass ? `<div class="wclass">${u.weaponClass}</div>` : ''}</div></div>`;
     })()}
     ${ammoHTML}${grenadeHTML}
-    ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${woundHTML}${aidHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
+    ${supplyHTML}${crewHTML}${medHTML}${pairHTML}${woundHTML}${shockHTML}${brokenHTML}${dmrHTML}${operatingHTML}${rocketPoolHTML}${armorCallHTML}${concealHTML}
     ${weaponSwitchHTML}${modeBtns}${treatBtn}${fireBtn}${grenadeBtn}${groundBtn}${markBtn}${takeoverBtn}${armorBtnsHTML}${rocketResupplyBtn}
     ${u.isBurning ? `<div class="broken-line">🔥 着火中（还剩 ${u.burnRounds} 回合）：失控、无法行动与还击；每回合 −${FIRE_BURN_DPS}HP、SAN−${FIRE_BURN_SAN}。需要战友花行动扑灭</div>` : ''}
-    <div style="margin-top:6px;"><span>健康值:</span> ${Math.round(u.hp)} / 100</div>
+    ${bodyHTML}
     <div><span>压制:</span> ${sup.name === '无' ? '无' : sup.name + ' 级'}</div>
     <div><span>地形:</span> ${terr} ${coverTxt !== '无' ? '| ' + coverTxt : ''}</div>
     <div><span>可射击:</span> ${canShoot ? '是' : '否'}</div>

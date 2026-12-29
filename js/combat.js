@@ -32,11 +32,14 @@ function throwGrenade(thrower, targetHex) {
       if (d === 0) baseDmg = 65 + Math.random() * 30;                        // 落点格：全额
       else baseDmg = (65 + Math.random() * 30) * GRENADE_SPLASH_MULT;        // 相邻格：破片外溢
       const dmg = baseDmg * (blocked ? 0.6 : 1.0);
-      u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u); exposeUnit(u, false);
-      let dmgMsg = isFriendly ? `<span style="color:#ef4444;font-weight:700;">⚠ 友军 ${u.name} 被炸 -${Math.round(dmg)}HP` : `<span style="color:#f87171;">${u.name} 被炸 -${Math.round(dmg)}HP`;
+      const hitRes = applyBodyDamage(u, dmg, { cause: 'explosion', noHead: true });
+      exposeUnit(u, false);
+      let dmgMsg = isFriendly ? `<span style="color:#ef4444;font-weight:700;">⚠ 友军 ${u.name} 被炸 -${Math.round(dmg)}HP【${hitRes.label}】` : `<span style="color:#f87171;">${u.name} 被炸 -${Math.round(dmg)}HP【${hitRes.label}】`;
       if (blocked) dmgMsg += `（矮墙削伤）`;
-      if (u.hp < DEATH_THRESHOLD) {
-        onUnitDeath(u); dmgMsg += `，阵亡！`;
+      if (hitRes.pneumothorax) dmgMsg += ` 🫁 创伤性气胸！`;
+      if (hitRes.overflow) dmgMsg += `（溢出至${hitRes.overflow.label}）`;
+      if (hitRes.dead) {
+        dmgMsg += `，阵亡！`;
         if (isFriendly && thrower.alive) {
           let sanPenalty = 10;
           if (u.role === 'leader' || u.role === 'deputy') sanPenalty += 10;
@@ -44,7 +47,6 @@ function throwGrenade(thrower, targetHex) {
           dmgMsg += `<br>${thrower.name} 误杀战友，SAN-${sanPenalty}`;
         }
       } else {
-        dmgMsg += ` (${u.healthLevel}级)`;
         if (isFriendly && thrower.alive) { thrower.san = Math.max(0, thrower.san - 5); dmgMsg += `<br>${thrower.name} 误伤战友，SAN-5`; }
       }
       dmgMsg += `</span>`; log(dmgMsg);
@@ -83,11 +85,14 @@ function blastAt(impact, side, opts) {
     let dmg = (d === 0 ? opts.direct : opts.splash) * (isFriendly ? friendlyMult : 1);
     if (dmg <= 0) continue;
     dmg *= 0.7 + Math.random() * 0.6;
-    u.hp -= dmg; u.stoppedBleeding = false; clampTutorialHP(u); exposeUnit(u, false);
+    const hitRes = applyBodyDamage(u, dmg, { cause: 'explosion', noHead: true });
+    exposeUnit(u, false);
     if (opts.shock) { u.shockRounds = 2; u.shockLevel = 1; u.san = Math.max(0, u.san - 5); }
     if (opts.suppress) u.suppression = Math.min(150, u.suppression + (d === 0 ? opts.suppress : opts.suppress * 0.6));
-    let sub = `<span style="color:${isFriendly ? '#fca5a5' : '#f87171'};">${isFriendly ? '⚠ 友军 ' + u.name : u.name} 被爆炸${d === 0 ? '直击' : '波及'} -${Math.round(dmg)}HP</span>`;
-    if (u.hp < DEATH_THRESHOLD) { onUnitDeath(u); sub += ` 阵亡！`; }
+    let sub = `<span style="color:${isFriendly ? '#fca5a5' : '#f87171'};">${isFriendly ? '⚠ 友军 ' + u.name : u.name} 被爆炸${d === 0 ? '直击' : '波及'} -${Math.round(dmg)}HP【${hitRes.label}】</span>`;
+    if (hitRes.pneumothorax) sub += ` 🫁 创伤性气胸！`;
+    if (hitRes.overflow) sub += `（溢出至${hitRes.overflow.label}）`;
+    if (hitRes.dead) sub += ` 阵亡！`;
     log(sub);
   }
 }
@@ -149,11 +154,14 @@ function fireAT4CS(attacker, target) {
     if (attacker.at4csAmmo <= 0) { attacker.hasSecondaryWeapon = false; attacker.currentWeapon = 'primary'; }
     checkVictory(); return;
   }
-  target.hp -= 65; target.stoppedBleeding = false; clampTutorialHP(target); exposeUnit(target, false);
+  const hitRes = applyBodyDamage(target, 65, { cause: 'explosion', noHead: true });
+  exposeUnit(target, false);
   target.shockRounds = 2; target.shockLevel = 1; target.san = Math.max(0, target.san - 5);
   target.suppression = Math.min(150, target.suppression + 20);
-  msg += `直击 -65HP｜弹震 2 回合｜压制+20`;
-  if (target.hp < DEATH_THRESHOLD) { onUnitDeath(target); msg += ` 阵亡！`; }
+  msg += `直击 -65HP【${hitRes.label}】｜弹震 2 回合｜压制+20`;
+  if (hitRes.pneumothorax) msg += ` 🫁 创伤性气胸！`;
+  if (hitRes.overflow) msg += `（溢出至${hitRes.overflow.label}）`;
+  if (hitRes.dead) msg += ` 阵亡！`;
   log(msg);
   const A = offsetToAxial(target.col, target.row);
   for (const [dq, dr] of HEX_DIRS) {
@@ -192,9 +200,12 @@ function fireRocket(attacker, target) {
   const is69F = rocketName === '69-1F';
   let msg = `<span style="color:#a16207;">【${rocketName}】</span>${attacker.name} → ${target.name} (距离${dist}) `;
   if (hit) {
-    target.hp -= rocketDamage; target.stoppedBleeding = false; clampTutorialHP(target); exposeUnit(target, false);
-    if (target.hp < DEATH_THRESHOLD) { onUnitDeath(target); msg += `直击，击毙！`; }
-    else msg += `直击 -${rocketDamage}HP`;
+    const hitRes = applyBodyDamage(target, rocketDamage, { cause: 'explosion', noHead: true });
+    exposeUnit(target, false);
+    if (hitRes.dead) msg += `直击【${hitRes.label}】，击毙！`;
+    else msg += `直击 -${rocketDamage}HP【${hitRes.label}】`;
+    if (hitRes.pneumothorax) msg += ` 🫁 创伤性气胸！`;
+    if (hitRes.overflow) msg += `（溢出至${hitRes.overflow.label}）`;
     if (!is69F) {
       const dir = getAttackDir(target, attacker);
       const wallKey = `${target.col},${target.row},${dir}`;
@@ -227,9 +238,11 @@ function fireRocket(attacker, target) {
       const splash = game.units.find(o => o.alive && o.side !== attacker.side && o.col === nb.col && o.row === nb.row);
       if (!splash) continue;
       const dmg = 30 * (1 + (Math.random() * 2 - 1) * 0.15);
-      splash.hp -= dmg; splash.stoppedBleeding = false; clampTutorialHP(splash); exposeUnit(splash, false);
-      let sub = `<span style="color:#fca5a5;">${splash.name} 被空爆波及 -${Math.round(dmg)}HP</span>`;
-      if (splash.hp < DEATH_THRESHOLD) { onUnitDeath(splash); sub += ` 阵亡！`; }
+      const splashRes = applyBodyDamage(splash, dmg, { cause: 'explosion', noHead: true });
+      exposeUnit(splash, false);
+      let sub = `<span style="color:#fca5a5;">${splash.name} 被空爆波及 -${Math.round(dmg)}HP【${splashRes.label}】</span>`;
+      if (splashRes.pneumothorax) sub += ` 🫁 创伤性气胸！`;
+      if (splashRes.dead) sub += ` 阵亡！`;
       log(sub);
     }
   } else if (isHE && hit) {
@@ -240,11 +253,13 @@ function fireRocket(attacker, target) {
       const splash = game.units.find(o => o.alive && o.side !== attacker.side && o.col === nb.col && o.row === nb.row);
       if (!splash) continue;
       const blocked = isExplosionBlocked({col:target.col,row:target.row}, splash);
-      splash.hp -= 15; splash.stoppedBleeding = false; clampTutorialHP(splash);
+      const splashRes = applyBodyDamage(splash, 15, { cause: 'explosion', noHead: true });
       splash.shockRounds = 2; splash.shockLevel = 1; splash.san = Math.max(0, splash.san - 5);
       splash.suppression = Math.min(150, splash.suppression + (blocked ? 14 : 20));
       exposeUnit(splash, false);
-      if (splash.hp < DEATH_THRESHOLD) onUnitDeath(splash);
+      if (splashRes) {
+        log(`<span style="color:#fca5a5;">${splash.name} 被爆炸波及 -15HP【${splashRes.label}】${splashRes.pneumothorax ? ' 🫁 创伤性气胸！' : ''}${splashRes.dead ? ' 阵亡！' : ''}</span>`);
+      }
     }
   }
   if (rocketName === 'PF89A') {
@@ -382,9 +397,14 @@ function resolveGroundFire(attacker, targetHex) {
   if (targetInHex.isConcealed && !targetInHex.isDummy) msg += `[隐蔽目标] `;
   if (hit) {
     let dmg = wd.damage * (0.7 + Math.random() * 0.6);
-    targetInHex.hp -= dmg; targetInHex.stoppedBleeding = false; clampTutorialHP(targetInHex); exposeUnit(targetInHex, false);
-    if (targetInHex.hp < DEATH_THRESHOLD) { onUnitDeath(targetInHex); msg += `命中，击毙！`; }
-    else msg += `命中 -${Math.round(dmg)}HP`;
+    const hitRes = applyBodyDamage(targetInHex, dmg, { cause: 'bullet', ballistics: ammoKey });
+    exposeUnit(targetInHex, false);
+    if (hitRes.dead) msg += `命中${hitRes.label}，击毙！`;
+    else {
+      msg += `命中 -${Math.round(dmg)}HP【${hitRes.label}】`;
+      if (hitRes.pneumothorax) msg += ` 🫁 创伤性气胸！`;
+      if (hitRes.overflow) msg += `（溢出至${hitRes.overflow.label}）`;
+    }
   } else msg += `未命中`;
   log(msg);
   if (targetInHex.alive && (!targetInHex.isConcealed || targetInHex.isDummy)) targetInHex.interruptedUntilRound = game.round + 1;
@@ -474,9 +494,14 @@ function resolveShoot(attacker, target) {
     let dmg = wd.damage * (0.7 + Math.random() * 0.6);
     if (isSnipe) dmg *= isAutoDMR ? 1.2 : 1.25;
     if (attacker.marksmanSpec > 0) dmg *= (1 + attacker.marksmanSpec * 0.08);
-    target.hp -= dmg; target.stoppedBleeding = false; clampTutorialHP(target); exposeUnit(target, false);
-    if (target.hp < DEATH_THRESHOLD) { onUnitDeath(target); msg += `命中，击毙！`; }
-    else msg += `命中 -${Math.round(dmg)}HP (${target.healthLevel}级)`;
+    const hitRes = applyBodyDamage(target, dmg, { cause: 'bullet', ballistics: ammoKey });
+    exposeUnit(target, false);
+    if (hitRes.dead) msg += hitRes.headshot ? `爆头【${hitRes.label}】，击毙！` : `命中【${hitRes.label}】，击毙！`;
+    else {
+      msg += `命中 -${Math.round(dmg)}HP【${hitRes.label}】`;
+      if (hitRes.pneumothorax) msg += ` 🫁 创伤性气胸！`;
+      if (hitRes.overflow) msg += `（溢出至${hitRes.overflow.label}）`;
+    }
   } else msg += `未命中`;
   if (targetCover < 1) msg += targetCover <= 0.7 ? ` [矮墙]` : ` [道路]`;
 
@@ -520,10 +545,14 @@ function resolveShoot(attacker, target) {
       const splashHit = Math.random() < acc * 0.6;
       if (splashHit) {
         const splashDmg = wd.damage * HEAVY_MG_PENETRATE_DMG * (0.7 + Math.random() * 0.6);
-        splash.hp -= splashDmg; splash.stoppedBleeding = false; clampTutorialHP(splash); exposeUnit(splash, false);
+        const splashRes = applyBodyDamage(splash, splashDmg, { cause: 'bullet', ballistics: ammoKey });
+        exposeUnit(splash, false);
         penetrateHits++;
-        if (splash.hp < DEATH_THRESHOLD) { onUnitDeath(splash); splashMsg += ` 被贯穿击毙！`; }
-        else splashMsg += ` 被贯穿 -${Math.round(splashDmg)}HP`;
+        if (splashRes.dead) splashMsg += ` 被贯穿【${splashRes.label}】击毙！`;
+        else {
+          splashMsg += ` 被贯穿 -${Math.round(splashDmg)}HP【${splashRes.label}】`;
+          if (splashRes.pneumothorax) splashMsg += ` 🫁 创伤性气胸！`;
+        }
       } else splashMsg += ` 被贯穿射击擦过，未命中`;
       if (splash.alive && penetrateSupVal > 0) {
         splash.suppression = Math.min(150, splash.suppression + penetrateSupVal);
@@ -535,10 +564,10 @@ function resolveShoot(attacker, target) {
     if (penetrateHits > 0) game._tutPenetrateHits = (game._tutPenetrateHits || 0) + penetrateHits;
   }
 
-  if (hit && attacker.role === 'marksman' && target.hp < 60) onSniperKill(target.side, attacker);
+  if (hit && attacker.role === 'marksman' && target.isWounded) onSniperKill(target.side, attacker);
   if (target.alive && target.side === 'red' && attacker.role !== 'marksman') target.interruptedUntilRound = game.round + 1;
   if (hit && attacker.role === 'marksman' && !attacker.isAutoDMR) {
-    if (target.hp < 60) {
+    if (target.isWounded) {
       attacker.dmrLocked = true;
       const sideLabel = attacker.side === 'blue' ? '蓝方' : '红方';
       log(`<span style="color:#f87171;font-weight:700;">⚠ ${sideLabel} ${attacker.name} 被锁定！</span>`);

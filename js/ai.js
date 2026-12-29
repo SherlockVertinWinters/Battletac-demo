@@ -24,7 +24,7 @@ function handleAIError(err) {
 }
 function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
   if (!u || !u.alive || !goal) return 0;
-  if (u.aidRounds > 0) return 0;   // 救护中的伤员不主动移动，避免 AI 自己把治疗弄没
+  if (u.hemostasis > 0) return 0;   // 止血中的伤员不主动移动，避免 AI 自己把止血弄断
   let moved = 0;
   const steps = Math.max(0, Math.min(8, maxSteps || 0));
   for (let s = 0; s < steps; s++) {
@@ -46,7 +46,7 @@ function aiTurnInner() {
   processBrokenTurn('red');
   const leaders = reds.filter(r => r.alive && r.canCallArmor);
   let protectee = null;
-  for (const L of leaders) { if (L.hp < 80 || L.suppressionLevel.level >= 1) { protectee = L; break; } }
+  for (const L of leaders) { if (L.isWounded || L.suppressionLevel.level >= 1) { protectee = L; break; } }
   if (!protectee && leaders.length > 0) protectee = leaders[0];
   let i = 0;
   function step() {
@@ -110,19 +110,19 @@ function aiTurnInner() {
     // 医疗
     if (u.role === 'medic' && !u.hasTreated && u.medSupplies > 0) {
       const wounded = game.units.filter(t => t.alive && t.side === u.side && t !== u && canTreat(u, t))
-        .sort((a, b) => { const order = { II: 0, III: 1, IV: 2 }; return (order[a.healthLevel] ?? 9) - (order[b.healthLevel] ?? 9); });
+        .sort((a, b) => a.vitality - b.vitality);
       if (wounded.length > 0) { performTreat(u, wounded[0]); restore(); i++; render(); setTimeout(step, 400); return; }
     }
 
     // 医疗兵：优先靠近伤员治疗/跟队，不把医护兵当远程步枪手
     if (u.role === 'medic') {
-      const patients = blues.filter(b => b.alive && b !== u && (b.isBroken || b.isWounded || b.hp < 80));
+      const patients = blues.filter(b => b.alive && b !== u && (b.isBroken || b.isWounded));
       let goal = null;
       if (patients.length > 0) {
         patients.sort((a, b) => {
           const da = hexDistance({col:u.col,row:u.row}, {col:a.col,row:a.row});
           const db = hexDistance({col:u.col,row:u.row}, {col:b.col,row:b.row});
-          return da - db || a.hp - b.hp;
+          return da - db || a.vitality - b.vitality;
         });
         goal = { col: patients[0].col, row: patients[0].row };
       } else {
@@ -158,11 +158,11 @@ function aiTurnInner() {
     }
 
     // 找掩体
-    const underFire = u.hp < 80 || u.suppressionLevel.level >= 2;
-    const needCover = (game.sniperDetected.red || underFire) && u.healthLevel !== 'II' && !u.hasMoved;
+    const underFire = u.vitality < 0.85 || u.suppressionLevel.level >= 2;
+    const needCover = (game.sniperDetected.red || underFire) && !u.hasMoved && u.hemostasis <= 0;
     const noCover = !unitHasAnyWall(u);
     const heavySuppressed = u.suppressionLevel.level >= 3;
-    if (needCover && (noCover || heavySuppressed) && u.aidRounds === 0) {
+    if (needCover && (noCover || heavySuppressed) && u.hemostasis <= 0) {
       const cover = findNearestCover(u);
       if (cover && (cover.col !== u.col || cover.row !== u.row)) {
         const st = findBestAdjacentStep(u, cover);
@@ -171,8 +171,8 @@ function aiTurnInner() {
     }
 
     // 保护指挥员
-    if (protectee && protectee.alive && protectee !== u && !u.canCallArmor && !u.hasMoved && u.aidRounds === 0) {
-      const protecteeInDanger = protectee.hp < 80 || protectee.suppressionLevel.level >= 2;
+    if (protectee && protectee.alive && protectee !== u && !u.canCallArmor && !u.hasMoved && u.hemostasis <= 0) {
+      const protecteeInDanger = protectee.vitality < 0.85 || protectee.suppressionLevel.level >= 2;
       if (protecteeInDanger) {
         const dp = hexDistance({col:u.col,row:u.row}, {col:protectee.col,row:protectee.row});
         if (dp > 2) {
@@ -207,7 +207,7 @@ function aiTurnInner() {
           const aliveRed = reds.filter(r => r.alive && r.role !== 'medic').length;
           const aliveBlue = blues.filter(b => b.alive && b.role !== 'medic').length;
           const losing = aliveRed < aliveBlue;
-          const selfHurt = u.hp < 80 || u.suppressionLevel.level >= 1;
+          const selfHurt = u.vitality < 0.85 || u.suppressionLevel.level >= 1;
           for (const b of blues) {
             if (!b.alive || b.role === 'medic' || (b.isConcealed && !b.isDummy)) continue;
             const d = hexDistance({col:u.col,row:u.row}, {col:b.col,row:b.row});
@@ -217,7 +217,7 @@ function aiTurnInner() {
             if (b.isMG) score += 5;
             if (b.role === 'leader' || b.role === 'deputy') score += 2;
             for (const b2 of blues) { if (b2 === b || !b2.alive) continue; const dd = hexDistance({col:b.col,row:b.row}, {col:b2.col,row:b2.row}); if (dd <= 1) score += 3; }
-            if (b.healthLevel === 'II') score += 4; else if (b.healthLevel === 'III') score += 2;
+            if (b.vitality < 0.4) score += 4; else if (b.vitality < 0.65) score += 2;
             if (!unitHasAnyWall(b)) score += 1;
             if (score > bestScore) { bestScore = score; bestTarget = b; }
           }
@@ -256,7 +256,7 @@ function aiTurnInner() {
       let score = 20 - d;
       if (b.isMG || b.role === 'marksman') score += 5;
       if (b.role === 'leader' || b.role === 'deputy') score += 3;
-      if (b.healthLevel === 'II') score += 8; else if (b.healthLevel === 'III') score += 4;
+      if (b.vitality < 0.4) score += 8; else if (b.vitality < 0.65) score += 4;
       if (!unitHasAnyWall(b)) score += 2;
       if (b.suppressionLevel.level >= 2) score += 2;
       if (u.role === 'marksman' && d >= 6) score += 3;
@@ -279,9 +279,9 @@ function aiTurnInner() {
         let probeChance = decoyTrust * u.rcs * RECON_SCALE * (1 - top.d / BLIND_FIRE_RANGE) * 0.5;
         probeChance = Math.max(0.05, Math.min(0.65, probeChance));
         if (Math.random() < probeChance) {
-          const beforeHP = blues.filter(b => b.alive).reduce((s,b)=>s+b.hp, 0);
+          const beforeHP = blues.filter(b => b.alive).reduce((s,b)=>s+b.bodyTotalHP, 0);
           resolveGroundFire(u, { col: top.c.col, row: top.c.row });
-          const afterHP = blues.filter(b => b.alive).reduce((s,b)=>s+b.hp, 0);
+          const afterHP = blues.filter(b => b.alive).reduce((s,b)=>s+b.bodyTotalHP, 0);
           if (afterHP < beforeHP) game.decoyTrust.red = Math.min(1.5, decoyTrust + 0.15);
           else game.decoyTrust.red = Math.max(0.2, decoyTrust - 0.10);
           restore(); i++; render(); setTimeout(step, 400); return;
@@ -374,21 +374,11 @@ function endRound() {
     if (u.shockRounds > 0) { u.shockRounds--; if (u.shockRounds === 1) u.shockLevel = 2; else if (u.shockRounds === 0) u.shockLevel = 0; }
     if (u.rpgCooldown > 0) u.rpgCooldown--;
     if (u.boltCooldown > 0) u.boltCooldown--;
-    if (u.isWounded && !u.stoppedBleeding) {
-      const lvl = u.healthLevel;
-      let drain = 0;
-      if (lvl === 'IV') drain = 2; else if (lvl === 'III') drain = 4; else if (lvl === 'II') drain = 8;
-      if (drain > 0) {
-        // 救护期间不要被单兵急救包“抢答”止血：流血等到第二阶段完成才停
-        if (u.firstAidKit > 0 && u.aidRounds <= 0) { u.firstAidKit--; u.stoppedBleeding = true; }
-        else { u.hp = Math.max(0, u.hp - drain); if (u.hp < DEATH_THRESHOLD) onUnitDeath(u); }
-      }
-    }
     u.suppression = Math.max(0, u.suppression - 8);
     u.hasMoved = false; u.hasFired = false; u.hasTreated = false;
   }
-  // 每满一回合推进救护：2 → 1（移动 +1）→ 0（命中 ×0.75、止血）
-  tickMedicAid();
+  // 七部位伤口结算：流血 / 气胸恶化 / 止血完成 / 单兵急救包自动开始止血
+  tickBodyWounds();
   checkMedicCall('blue'); checkMedicCall('red'); removeExhaustedMedics();
   if (checkVictory()) return;
   game.round++; game.turn = 'blue'; game.busy = false;

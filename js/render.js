@@ -199,9 +199,9 @@ function drawUnit(u) {
   const bx = x - bw / 2;
   const bloodY = y0 + H - 3;
   ctx.fillStyle = '#1f2937'; ctx.fillRect(bx, bloodY, bw, bh);
-  const hl = u.healthLevel;
-  const hpColor = hl === 'V' ? '#22c55e' : hl === 'IV' ? '#eab308' : hl === 'III' ? '#f97316' : hl === 'II' ? '#ef4444' : '#450a0a';
-  ctx.fillStyle = hpColor; ctx.fillRect(bx, bloodY, bw * (u.hp / 100), bh);
+  const vitality = Math.max(0, Math.min(1, u.vitality || 0));
+  const hpColor = vitality >= 0.75 ? '#22c55e' : vitality >= 0.5 ? '#eab308' : vitality >= 0.25 ? '#f97316' : '#ef4444';
+  ctx.fillStyle = hpColor; ctx.fillRect(bx, bloodY, bw * vitality, bh);
   const supY = bloodY - 3;
   ctx.fillStyle = '#1f2937'; ctx.fillRect(bx, supY, bw, bh);
   ctx.fillStyle = '#a855f7'; ctx.fillRect(bx, supY, bw * Math.min(u.suppression / 150, 1), bh);
