@@ -98,6 +98,46 @@ const EXPOSURE_FLOOR = 0.02;
 const EXPOSURE_CEIL = 0.95;
 const SUSPECT_MIN_P = 0.10;    // 概率高于此但没掷中 → 被怀疑
 
+// ============ 静态地形 ============
+// 地面格类型。矮墙是"格边"地形（EDGE_WALL），不占地面类型。
+const TERRAIN_OPEN = 0;
+const TERRAIN_ROAD = 1;
+const TERRAIN_GRASS = 2;
+const TERRAIN_RUINS = 3;
+const TERRAIN_MUD = 4;
+const TERRAIN_SHALLOW_WATER = 5;
+const TERRAIN_DEEP_WATER = 6;
+const TERRAIN_TYPES = {
+  [TERRAIN_OPEN]: {
+    name: '空地', cncBonus: 0, coverMult: 1.00, movePenalty: 0, moveBonus: 0,
+    passable: true, fill: '#887a58', stroke: '#665a42'
+  },
+  [TERRAIN_ROAD]: {
+    name: '道路', cncBonus: CNC_COVER_ROAD, coverMult: 0.90, movePenalty: 0, moveBonus: 1,
+    passable: true, fill: '#7a6a52', stroke: '#a89776'
+  },
+  [TERRAIN_GRASS]: {
+    name: '草地', cncBonus: 0.10, coverMult: 1.00, movePenalty: 0, moveBonus: 0,
+    passable: true, fill: '#938358', stroke: '#6e6242'
+  },
+  [TERRAIN_RUINS]: {
+    name: '废墟', cncBonus: 0.20, coverMult: 0.75, movePenalty: 1, moveBonus: 0,
+    passable: true, fill: '#5f5040', stroke: '#bcae94'
+  },
+  [TERRAIN_MUD]: {
+    name: '泥地', cncBonus: 0, coverMult: 1.00, movePenalty: 1, moveBonus: 0,
+    passable: true, fill: '#574a3b', stroke: '#7b6a53'
+  },
+  [TERRAIN_SHALLOW_WATER]: {
+    name: '浅水域', cncBonus: 0, coverMult: 1.00, movePenalty: 1, moveBonus: 0,
+    passable: true, fill: '#5b6660', stroke: '#8f9990'
+  },
+  [TERRAIN_DEEP_WATER]: {
+    name: '深水域', cncBonus: 0, coverMult: 1.00, movePenalty: 0, moveBonus: 0,
+    passable: false, fill: '#3a4b50', stroke: '#788b8f'
+  }
+};
+
 // 硬性目视距离：≤2 格（30m）无论掩体一律识别。
 // 贴脸还看不见人是反直觉的，这里给一个不参与掷骰的保底。
 const DETECT_HARD_RANGE = 2;

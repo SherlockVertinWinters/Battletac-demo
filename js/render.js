@@ -32,23 +32,137 @@ function hexCorners(cx, cy) {
 
 const EDGE_MAP = [0, 5, 4, 3, 2, 1];
 
+// 写实秋冬地表底图由脚本预渲染；格线烘在底图里，矮墙则必须每帧实时绘制，
+// 因为火箭/爆炸会摧毁格边矮墙。底图未加载或不在浏览器环境时走 drawHex 回退。
+const terrainArt = { normal: null, tutorial: null };
+if (typeof Image !== 'undefined') {
+  const loadTerrainArt = (key, src) => {
+    const img = new Image();
+    img.onload = () => {
+      terrainArt[key] = img;
+      if (typeof updateUnitInfo === 'function' && typeof updateStatus === 'function' && game.units.length > 0) render();
+    };
+    img.src = src;
+  };
+  loadTerrainArt('normal', 'js/terrain-steppe-normal.jpg');
+  loadTerrainArt('tutorial', 'js/terrain-steppe-tutorial.jpg');
+}
+function terrainBackground() {
+  const img = game.isTutorial ? terrainArt.tutorial : terrainArt.normal;
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+function edgeHash(c, r, d) {
+  let h = (Math.imul(c + 1, 73856093) ^ Math.imul(r + 1, 19349663) ^ Math.imul(d + 3, 83492791)) >>> 0;
+  return () => {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    return h / 4294967296;
+  };
+}
+
+function drawEdgeWalls() {
+  const drawn = new Set();
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) {
+    const { x, y } = hexToPixel(c, r);
+    const pts = hexCorners(x, y);
+    for (let d = 0; d < 6; d++) {
+      if (!hasWallAt(c, r, d)) continue;
+      const e = EDGE_MAP[d];
+      const p1 = pts[e], p2 = pts[(e + 1) % 6];
+      const key = [p1.x, p1.y, p2.x, p2.y].map(v => v.toFixed(1)).sort().join('|');
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+
+      const rnd = edgeHash(c, r, d);
+      const t0 = 0.035 + rnd() * 0.04, t1 = 0.925 + rnd() * 0.04;
+      const a = { x: p1.x + (p2.x - p1.x) * t0, y: p1.y + (p2.y - p1.y) * t0 };
+      const b = { x: p1.x + (p2.x - p1.x) * t1, y: p1.y + (p2.y - p1.y) * t1 };
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+      const line = (x1, y1, x2, y2) => {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      };
+
+      // contact shadow (upper-left light, lower-right shadow)
+      ctx.strokeStyle = 'rgba(22,18,13,0.57)'; ctx.lineWidth = 6;
+      line(a.x + 1.25, a.y + 1.7, b.x + 1.25, b.y + 1.7);
+      // masonry foot, then the lit capstone
+      ctx.strokeStyle = 'rgba(54,47,36,0.93)'; ctx.lineWidth = 5.5;
+      line(a.x, a.y, b.x, b.y);
+      const stones = ['157,144,120', '168,154,129', '148,136,114', '176,160,133'];
+      ctx.strokeStyle = 'rgb(' + stones[Math.floor(rnd() * stones.length)] + ')'; ctx.lineWidth = 4;
+      line(a.x, a.y, b.x, b.y);
+      ctx.strokeStyle = 'rgba(209,194,163,0.72)'; ctx.lineWidth = 1;
+      line(a.x - .6, a.y - .7, b.x - .6, b.y - .7);
+      ctx.strokeStyle = 'rgba(58,50,38,0.62)'; ctx.lineWidth = 1;
+      line(a.x + .7, a.y + .9, b.x + .7, b.y + .9);
+
+      // irregular mortar joints on the capstone
+      ctx.strokeStyle = 'rgba(67,57,43,0.60)'; ctx.lineWidth = 1;
+      let cur = 2 + rnd() * 2.5;
+      while (cur < len - 2.5) {
+        const qx = a.x + ux * cur, qy = a.y + uy * cur, tick = 1 + rnd() * 0.8;
+        line(qx - nx * tick, qy - ny * tick, qx + nx * tick, qy + ny * tick);
+        cur += 3.2 + rnd() * 4.2;
+      }
+      // a broken, lighter chip at each end
+      for (const t of [0, 1]) {
+        const qx = a.x + dx * t, qy = a.y + dy * t;
+        ctx.fillStyle = t ? 'rgba(168,152,124,0.92)' : 'rgba(144,130,108,0.92)';
+        ctx.beginPath(); ctx.arc(qx, qy, 1 + rnd() * 1.1, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function drawHex(c, r) {
   const { x, y } = hexToPixel(c, r);
   const pts = hexCorners(x, y);
   ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 1; i < 6; i++) ctx.lineTo(pts[i].x, pts[i].y);
   ctx.closePath();
-  const t = TERRAIN[c] ? TERRAIN[c][r] : 0;
-  if (t === 1) {
-    ctx.fillStyle = '#111827'; ctx.fill();
-    ctx.strokeStyle = '#6b7280'; ctx.stroke();
+  const t = terrainAt(c, r);
+  const def = terrainDef(t);
+  ctx.fillStyle = def.fill; ctx.fill();
+  ctx.strokeStyle = def.stroke; ctx.stroke();
+  if (t === TERRAIN_ROAD) {
     ctx.setLineDash([3, 4]);
     ctx.beginPath(); ctx.moveTo(x - SIZE * 0.7, y); ctx.lineTo(x + SIZE * 0.7, y);
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 1.2; ctx.stroke();
     ctx.setLineDash([]); ctx.lineWidth = 1;
-  } else {
-    ctx.fillStyle = '#1e293b'; ctx.fill();
-    ctx.strokeStyle = '#334155'; ctx.stroke();
+  } else if (t === TERRAIN_GRASS) {
+    ctx.strokeStyle = 'rgba(74,222,128,0.35)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - 6, y + 2); ctx.lineTo(x - 5, y - 2);
+    ctx.moveTo(x - 3, y + 3); ctx.lineTo(x - 1, y - 2);
+    ctx.moveTo(x + 2, y + 2); ctx.lineTo(x + 3, y - 3);
+    ctx.moveTo(x + 6, y + 3); ctx.lineTo(x + 7, y - 1);
+    ctx.stroke();
+  } else if (t === TERRAIN_RUINS) {
+    ctx.strokeStyle = 'rgba(214,211,209,0.38)'; ctx.lineWidth = 1;
+    ctx.strokeRect(x - 10, y - 3, 8, 6);
+    ctx.strokeRect(x + 2, y - 6, 9, 7);
+    ctx.beginPath(); ctx.moveTo(x - 2, y + 1); ctx.lineTo(x + 2, y + 1); ctx.lineTo(x + 2, y + 4); ctx.stroke();
+  } else if (t === TERRAIN_MUD) {
+    ctx.strokeStyle = 'rgba(120,92,64,0.65)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(x - 9, y - 2); ctx.quadraticCurveTo(x - 5, y + 3, x - 1, y - 2);
+    ctx.moveTo(x + 1, y + 3); ctx.quadraticCurveTo(x + 5, y + 7, x + 9, y + 2); ctx.stroke();
+    ctx.lineWidth = 1;
+  } else if (t === TERRAIN_SHALLOW_WATER) {
+    ctx.strokeStyle = 'rgba(103,232,249,0.40)'; ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y - 2); ctx.quadraticCurveTo(x - 5, y + 2, x - 1, y - 2);
+    ctx.moveTo(x + 1, y + 3); ctx.quadraticCurveTo(x + 5, y + 7, x + 9, y + 2);
+    ctx.stroke(); ctx.lineWidth = 1;
+  } else if (t === TERRAIN_DEEP_WATER) {
+    ctx.strokeStyle = 'rgba(96,165,250,0.55)'; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 8, y); ctx.quadraticCurveTo(x - 4, y + 5, x, y);
+    ctx.quadraticCurveTo(x + 4, y - 5, x + 8, y);
+    ctx.stroke(); ctx.lineWidth = 1;
   }
   for (let i = 0; i < 6; i++) {
     if (hasWallAt(c, r, i)) {
@@ -152,8 +266,8 @@ function drawUnit(u) {
     ctx.beginPath(); ctx.arc(x, y, SIZE * 1.15, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(245,158,11,0.6)'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
   }
-  const t = TERRAIN[u.col] ? TERRAIN[u.col][u.row] : 0;
-  if (t === 1) {
+  const t = terrainAt(u.col, u.row);
+  if (t === TERRAIN_ROAD) {
     ctx.beginPath(); ctx.arc(x, y, SIZE * 1.1, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(250,204,21,0.35)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
   }
@@ -269,12 +383,18 @@ function drawRoleSymbol(u, x, y, W, H) {
 
 function render() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) drawHex(c, r);
-  ctx.fillStyle = 'rgba(15,23,42,0.9)';
-  const borderRight = hexToPixel(game.mapCols - 1, 0).x + SIZE * 2;
-  const borderBottom = hexToPixel(0, game.mapRows - 1).y + SIZE * 2;
-  ctx.fillRect(borderRight, 0, canvas.width - borderRight, canvas.height);
-  ctx.fillRect(0, borderBottom, canvas.width, canvas.height - borderBottom);
+  const terrainBg = terrainBackground();
+  if (terrainBg) {
+    ctx.drawImage(terrainBg, 0, 0, canvas.width, canvas.height);
+    drawEdgeWalls();   // real-time so destroyed walls disappear when the rocket/explosion removes them
+  } else {
+    for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) drawHex(c, r);
+    ctx.fillStyle = 'rgba(15,23,42,0.9)';
+    const borderRight = hexToPixel(game.mapCols - 1, 0).x + SIZE * 2;
+    const borderBottom = hexToPixel(0, game.mapRows - 1).y + SIZE * 2;
+    ctx.fillRect(borderRight, 0, canvas.width - borderRight, canvas.height);
+    ctx.fillRect(0, borderBottom, canvas.width, canvas.height - borderBottom);
+  }
   for (const h of game.highlights) drawHexHL(h.col, h.row, 'rgba(96,165,250,0.35)');
   for (const m of game.marks) {
     if (m.expiresRound < game.round) continue;
@@ -413,12 +533,8 @@ function updateHighlights() {
     return;
   }
   if (u.hasMoved) return;
-  const range = u.effectiveMoveRange;
   for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) {
-    const d = hexDistance({ col: u.col, row: u.row }, { col: c, row: r });
-    if (d > 0 && d <= range) {
-      const occ = game.units.some(o => o.alive && o.col === c && o.row === r);
-      if (!occ) game.highlights.push({ col: c, row: r });
-    }
+    const occ = game.units.some(o => o.alive && o.col === c && o.row === r);
+    if (!occ && canUnitMoveToHex(u, { col: c, row: r })) game.highlights.push({ col: c, row: r });
   }
 }

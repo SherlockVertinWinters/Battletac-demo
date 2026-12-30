@@ -22,18 +22,25 @@ function handleAIError(err) {
     render();
   }
 }
+function terrainLogTag(col, row) {
+  const t = terrainAt(col, row);
+  return t === TERRAIN_OPEN ? '' : ` [${terrainName(t)}]`;
+}
 function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
   if (!u || !u.alive || !goal) return 0;
   if (u.hemostasis > 0) return 0;   // 止血中的伤员不主动移动，避免 AI 自己把止血弄断
   let moved = 0;
-  const steps = Math.max(0, Math.min(8, maxSteps || 0));
-  for (let s = 0; s < steps; s++) {
+  let budget = Math.max(0, Math.min(8, maxSteps || 0));
+  while (moved < 8 && budget > 0) {
     if (hexDistance({col:u.col,row:u.row}, goal) <= stopDist) break;
     const st = findBestAdjacentStep(u, goal);
     if (!st) break;
+    // 进入废墟 / 泥地 / 浅水要额外消耗 1 点移动力；预算不够就停在原地
+    const cost = 1 + terrainMovePenaltyAt(st.col, st.row);
+    if (cost > budget) break;
     u.col = st.col; u.row = st.row; u.hasMoved = true; moved++;
-    const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0;
-    log(`${u.name} 移动到 (${st.col},${st.row})${terr === 1 ? ' [道路]' : ''}`);
+    budget -= cost;
+    log(`${u.name} 移动到 (${st.col},${st.row})${terrainLogTag(st.col, st.row)}`);
     onUnitMoved(u);
   }
   return moved;
@@ -160,13 +167,13 @@ function aiTurnInner() {
     // 找掩体
     const underFire = u.vitality < 0.85 || u.suppressionLevel.level >= 2;
     const needCover = (game.sniperDetected.red || underFire) && !u.hasMoved && u.hemostasis <= 0;
-    const noCover = !unitHasAnyWall(u);
+    const noCover = !unitHasAnyWall(u) && terrainDefAt(u.col, u.row).coverMult >= 1;
     const heavySuppressed = u.suppressionLevel.level >= 3;
     if (needCover && (noCover || heavySuppressed) && u.hemostasis <= 0) {
       const cover = findNearestCover(u);
       if (cover && (cover.col !== u.col || cover.row !== u.row)) {
         const st = findBestAdjacentStep(u, cover);
-        if (st) { u.col = st.col; u.row = st.row; u.hasMoved = true; const terr = TERRAIN[st.col] ? TERRAIN[st.col][st.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${st.col},${st.row})${extra}`); onUnitMoved(u); }
+        if (st && canUnitMoveToHex(u, st)) { u.col = st.col; u.row = st.row; u.hasMoved = true; log(`${u.name} 移动到 (${st.col},${st.row})${terrainLogTag(st.col, st.row)}`); onUnitMoved(u); }
       }
     }
 
@@ -177,7 +184,7 @@ function aiTurnInner() {
         const dp = hexDistance({col:u.col,row:u.row}, {col:protectee.col,row:protectee.row});
         if (dp > 2) {
           const pst = findBestAdjacentStep(u, { col: protectee.col, row: protectee.row });
-          if (pst) { u.col = pst.col; u.row = pst.row; u.hasMoved = true; const terr = TERRAIN[pst.col] ? TERRAIN[pst.col][pst.row] : 0; const extra = terr === 1 ? ' [道路]' : ''; log(`${u.name} 移动到 (${pst.col},${pst.row})${extra}`); onUnitMoved(u); }
+          if (pst && canUnitMoveToHex(u, pst)) { u.col = pst.col; u.row = pst.row; u.hasMoved = true; log(`${u.name} 移动到 (${pst.col},${pst.row})${terrainLogTag(pst.col, pst.row)}`); onUnitMoved(u); }
         }
       }
     }

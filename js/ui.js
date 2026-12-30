@@ -8,13 +8,19 @@ function updateUnitInfo() {
   const u = game.selected;
   if (!u || !u.alive) { game.selected = null; el.innerHTML = '点击己方单位选择'; return; }
   const sup = u.suppressionLevel;
-  const terr = terrainName(TERRAIN[u.col] ? TERRAIN[u.col][u.row] : 0);
+  const tdef = terrainDefAt(u.col, u.row);
+  const terr = tdef.name;
   let wallCount = 0;
   for (let i = 0; i < 6; i++) if (hasWallAt(u.col, u.row, i)) wallCount++;
-  let coverTxt = '无';
-  if (wallCount > 0) coverTxt = `矮墙 ×${wallCount}（仅挡特定方向）`;
-  else if (TERRAIN[u.col] && TERRAIN[u.col][u.row] === 1) coverTxt = '道路（最低掩体）';
-  const moveBonus = (TERRAIN[u.col] && TERRAIN[u.col][u.row] === 1) ? ' +1' : '';
+  const terrNotes = [];
+  if (wallCount > 0) terrNotes.push(`矮墙 ×${wallCount}（隐蔽 +0.25；仅挡特定方向）`);
+  if (tdef.cncBonus > 0) terrNotes.push(`地形隐蔽 +${tdef.cncBonus.toFixed(2)}`);
+  if (tdef.coverMult < 1) terrNotes.push(`地形掩护 ×${tdef.coverMult.toFixed(2)}`);
+  if (tdef.moveBonus > 0) terrNotes.push(`起始移动 +${tdef.moveBonus}`);
+  if (tdef.movePenalty > 0) terrNotes.push(`进入额外消耗 ${tdef.movePenalty} 移动力`);
+  if (!tdef.passable) terrNotes.push('不可通行');
+  const coverTxt = terrNotes.join('；');
+  const moveBonus = tdef.moveBonus > 0 ? `（道路 +${tdef.moveBonus}）` : '';
   const isHurt = u.isWounded;
   const hlBadge = `<span class="health-badge" style="background:${isHurt ? '#78350f' : '#14532d'};color:#f8fafc;">${isHurt ? '负伤' : '完好'}</span>`;
   let bodyHTML = `<div style="margin-top:6px;"><span>身体部位:</span> <span style="color:#94a3b8;font-size:11px;">总 ${Math.round(u.bodyTotalHP)} / ${Math.round(u.bodyTotalMaxHP)}</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:11px;margin-top:3px;">`;
@@ -166,7 +172,7 @@ function updateUnitInfo() {
     ${u.isBurning ? `<div class="broken-line">🔥 着火中（还剩 ${u.burnRounds} 回合）：失控、无法行动与还击；每回合 −${FIRE_BURN_DPS}HP、SAN−${FIRE_BURN_SAN}。需要战友花行动扑灭</div>` : ''}
     ${bodyHTML}
     <div><span>压制:</span> ${sup.name === '无' ? '无' : sup.name + ' 级'}</div>
-    <div><span>地形:</span> ${terr} ${coverTxt !== '无' ? '| ' + coverTxt : ''}</div>
+    <div><span>地形:</span> ${terr} ${coverTxt ? '| ' + coverTxt : ''}</div>
     <div><span>可射击:</span> ${canShoot ? '是' : '否'}</div>
     <div><span>移动:</span> ${u.hasMoved ? '已移动' : '未移动'} | 射程 ${u.effectiveMoveRange}${moveBonus}</div>
     <div><span>射击:</span> ${u.hasFired ? '已射击' : '未射击'}</div>
@@ -198,9 +204,9 @@ function updateUnitInfo() {
   const fob = document.getElementById('fireOutBtn');
   if (fob && burningAlly) fob.onclick = () => { helpExtinguish(game.selected, burningAlly); updateUnitInfo(); render(); };
   const sw = document.getElementById('switchWeaponBtn');
+  if (sw) sw.onclick = () => { if (game.selected && game.selected.side === 'blue') { game.selected.currentWeapon = game.selected.currentWeapon === 'primary' ? 'secondary' : 'primary'; updateUnitInfo(); } };
   const slb = document.getElementById('switchLoadoutBtn');
   if (slb) slb.onclick = () => { if (game.selected && game.selected.side === 'blue') { switchPrimaryLoadout(game.selected); updateUnitInfo(); } };
-  if (sw) sw.onclick = () => { if (game.selected && game.selected.side === 'blue') { game.selected.currentWeapon = game.selected.currentWeapon === 'primary' ? 'secondary' : 'primary'; updateUnitInfo(); } };
 }
 
 // ============ 教程系统 ============
@@ -254,6 +260,7 @@ function startTutorialBattle() {
   game.mapCols = scenario.mapCols || COLS_TUTORIAL;
   game.mapRows = scenario.mapRows || ROWS_TUTORIAL;
   clearWalls();
+  setupTutorialTerrain();
   if (scenario.walls) for (const w of scenario.walls) addWallDirs(w.col, w.row, w.dirs);
   game.units = [];
   for (const u of scenario.blue) game.units.push(new Unit(u.name, 'blue', u.col, u.row, u));
@@ -312,6 +319,7 @@ function exitTutorialBattle() {
   game.over = false; game.busy = false;
   game.mapCols = COLS_NORMAL; game.mapRows = ROWS_NORMAL;
   setupNormalWalls();
+  setupNormalTerrain();
   render();
 }
 
@@ -425,7 +433,7 @@ function launchBattle(playerSquad, rvChoice, dmrChoice) {
 
 const BLUE_POS = [
   [4,12],[5,12],[3,12],[3,13],[4,13],
-  [2,12],[2,13],[5,13],[4,14],[3,14],
+  [2,12],[2,13],[5,13],[6,14],[3,14],
   [6,12],[6,13],[5,14]
 ];
 const RED_POS = [
@@ -444,11 +452,19 @@ function generateAIPositions(count) {
     guard++;
     const c = COLS_MIN + Math.floor(Math.random() * (COLS_MAX - COLS_MIN + 1));
     const r = ROWS_MIN + Math.floor(Math.random() * (ROWS_MAX - ROWS_MIN + 1));
-    if (TERRAIN[c] && TERRAIN[c][r] === 1) continue;
+    if (!isTerrainPassable(c, r) || terrainAt(c, r) === TERRAIN_ROAD) continue;
     if (positions.some(p => hexDistance({col:c,row:r}, {col:p[0],row:p[1]}) < MIN_DIST)) continue;
     positions.push([c, r]);
   }
-  while (positions.length < count) positions.push([26, 8 + positions.length]);
+  if (positions.length < count) {
+    for (let c = COLS_MIN; c <= COLS_MAX && positions.length < count; c++) {
+      for (let r = ROWS_MIN; r <= ROWS_MAX && positions.length < count; r++) {
+        if (!isTerrainPassable(c, r) || terrainAt(c, r) === TERRAIN_ROAD) continue;
+        if (positions.some(p => p[0] === c && p[1] === r)) continue;
+        positions.push([c, r]);
+      }
+    }
+  }
   return positions;
 }
 
@@ -461,6 +477,7 @@ function initGame(playerSquad, aiSquad, rvChoice, dmrChoice) {
   game.aiRvKey = aiRvKey;
   game.mapCols = COLS_NORMAL; game.mapRows = ROWS_NORMAL;
   setupNormalWalls();
+  setupNormalTerrain();
   game.units = [
     ...buildUnitsFromSquad(playerSquad, 'blue', BLUE_POS, playerRvKey, dmrChoice || 'spear'),
     ...buildUnitsFromSquad(aiSquad, 'red', generateAIPositions(aiSquad.units.length), aiRvKey, 'spear'),
@@ -529,6 +546,7 @@ function backToMenu() {
   game.aiSquad = null;
   game.mapCols = COLS_NORMAL; game.mapRows = ROWS_NORMAL;
   setupNormalWalls();
+  setupNormalTerrain();
   document.getElementById('logContent').innerHTML = '';
   document.getElementById('unitInfo').innerHTML = '点击己方单位选择';
   document.getElementById('statusInfo').innerHTML = '无待命增援';

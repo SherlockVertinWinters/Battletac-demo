@@ -84,13 +84,12 @@ canvas.addEventListener('click', e => {
       render(); return;
     }
     if (clicked && clicked.side === 'blue') { game.selected = clicked; game.pendingAction = null; game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null; game.groundFireMode = false; game.markMode = false; updateHighlights(); render(); return; }
-    const dist = hexDistance({ col: game.selected.col, row: game.selected.row }, hex);
-    const terr = TERRAIN[hex.col] ? TERRAIN[hex.col][hex.row] : 0;
-    if (!clicked && dist <= game.selected.effectiveMoveRange && !game.selected.hasMoved) {
+    const terr = terrainAt(hex.col, hex.row);
+    if (!clicked && canUnitMoveToHex(game.selected, hex) && !game.selected.hasMoved) {
       game.selected.col = hex.col; game.selected.row = hex.row;
       game.selected.hasMoved = true;
       // 移动不再"必定暴露"：改由回合末的 Rcs/Cnc 结算（机动格数由 turnStart 自动算出）
-      let extra = terr === 1 ? ' [道路]' : '';
+      let extra = terr !== TERRAIN_OPEN ? ` [${terrainName(terr)}]` : '';
       log(`${game.selected.name} 移动到 (${hex.col},${hex.row})${extra}`);
       onUnitMoved(game.selected);
       game.selected = null; game.highlights = [];
@@ -150,6 +149,7 @@ setInterval(() => { if (game.isTutorial) { if (game.units.some(u => u.isBroken))
 
 // ============ 启动 ============
 setupNormalWalls();
+setupNormalTerrain();
 renderSquadList();
 game.units = [];
 render();

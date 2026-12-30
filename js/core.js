@@ -101,11 +101,56 @@ function addWallDirs(col, row, dirs) { for (const d of dirs) addWall(col, row, d
 const TERRAIN = [];
 for (let c = 0; c < COLS_NORMAL; c++) {
   TERRAIN[c] = [];
-  for (let r = 0; r < ROWS_NORMAL; r++) TERRAIN[c][r] = 0;
+  for (let r = 0; r < ROWS_NORMAL; r++) TERRAIN[c][r] = TERRAIN_OPEN;
 }
-for (let c = 0; c < COLS_NORMAL; c++) {
-  const rr = (c % 2 === 0) ? 10 : 9;
-  TERRAIN[c][rr] = 1;
+
+function terrainAt(col, row) {
+  if (col < 0 || col >= TERRAIN.length || row < 0 || row >= TERRAIN[0].length) return TERRAIN_OPEN;
+  return TERRAIN[col][row];
+}
+function terrainDef(t) { return TERRAIN_TYPES[t] || TERRAIN_TYPES[TERRAIN_OPEN]; }
+function terrainDefAt(col, row) { return terrainDef(terrainAt(col, row)); }
+function terrainName(t) { return terrainDef(t).name; }
+function isTerrainPassable(col, row) { return terrainDefAt(col, row).passable; }
+function terrainMovePenaltyAt(col, row) { return terrainDefAt(col, row).movePenalty || 0; }
+function clearTerrain() {
+  for (let c = 0; c < TERRAIN.length; c++) {
+    for (let r = 0; r < TERRAIN[c].length; r++) TERRAIN[c][r] = TERRAIN_OPEN;
+  }
+}
+// 主干道沿画面里那条土路走：每列选最贴近路心的六角格。30 格相邻成链。
+const NORMAL_ROAD_CELLS = [
+  [0,9],[1,9],[2,9],[3,9],[4,9],[5,9],[6,10],[7,9],[8,10],[9,9],
+  [10,10],[11,9],[12,10],[13,9],[14,9],[15,9],[16,9],[17,9],[18,9],[19,9],
+  [20,9],[21,9],[22,10],[23,9],[24,10],[25,9],[26,10],[27,9],[28,10],[29,9]
+];
+// 废墟格 = setupNormalWalls 里录入的墙格。瓦砾堆和残墙共用同一批格子。
+const NORMAL_RUIN_CELLS = [
+  [4,14],[4,15],[5,3],[5,4],[7,11],[9,8],[9,9],[10,8],[12,5],[14,16],
+  [14,17],[17,12],[23,4],[23,12],[23,13],[24,4],[24,12]
+];
+function setupTutorialTerrain() {
+  clearTerrain();
+  for (const [c, r] of NORMAL_ROAD_CELLS) {
+    if (c < COLS_TUTORIAL && r < ROWS_TUTORIAL) TERRAIN[c][r] = TERRAIN_ROAD;
+  }
+}
+function canUnitMoveToHex(u, hex) {
+  if (!u || !u.alive || !hex) return false;
+  if (hex.col < 0 || hex.col >= game.mapCols || hex.row < 0 || hex.row >= game.mapRows) return false;
+  if (!isTerrainPassable(hex.col, hex.row)) return false;
+  const d = hexDistance({ col: u.col, row: u.row }, hex);
+  if (d <= 0 || d > u.effectiveMoveRange) return false;
+  // 进入废墟 / 泥地 / 浅水要额外消耗 1 点移动力；深水不可进入
+  if (d + terrainMovePenaltyAt(hex.col, hex.row) > u.effectiveMoveRange) return false;
+  return true;
+}
+function setupNormalTerrain() {
+  clearTerrain();
+  // 枯草原上只有一条横贯的土路和散落废墟；其余都是开阔枯草原。
+  for (const [c, r] of NORMAL_ROAD_CELLS) TERRAIN[c][r] = TERRAIN_ROAD;
+  // 废墟最后落格：中央那处废墟压在路边，所以 (9,9) 归废墟，不再算道路。
+  for (const [c, r] of NORMAL_RUIN_CELLS) TERRAIN[c][r] = TERRAIN_RUINS;
 }
 
 function setupNormalWalls() {
@@ -128,8 +173,6 @@ function setupNormalWalls() {
   addWallDirs(17, 12, [4, 5]);
   addWallDirs(7, 11, [0, 1]);
 }
-
-function terrainName(t) { return ['空地','道路'][t] || '空地'; }
 
 function getCncBase(u) {
   if (u.isObserver) return 0.85;
@@ -324,12 +367,12 @@ class Unit {
       const dir = getAttackDir(this, attacker);
       if (hasWallAt(this.col, this.row, dir)) best = Math.min(best, 0.65);
     }
-    if (TERRAIN[this.col] && TERRAIN[this.col][this.row] === 1) best = Math.min(best, 0.90);
+    best = Math.min(best, terrainDefAt(this.col, this.row).coverMult);
     return best;
   }
   get effectiveMoveRange() {
-    const t = TERRAIN[this.col] ? TERRAIN[this.col][this.row] : 0;
-    let base = this.moveRange + (t === 1 ? 1 : 0);
+    const def = terrainDefAt(this.col, this.row);
+    let base = Math.max(1, this.moveRange + (def.moveBonus || 0) - (def.movePenalty || 0));
     for (const p of ['legL', 'legR']) {
       if (this.bodyHP[p] < this.bodyMax[p]) base -= 1;
       if (this.bodyHP[p] <= 0) base -= 1;
@@ -417,9 +460,9 @@ class Unit {
   }
   get cncBase() { return getCncBase(this); }
   get cncCover() {
-    if (unitHasAnyWall(this)) return CNC_COVER_WALL;
-    const t = TERRAIN[this.col] ? TERRAIN[this.col][this.row] : 0;
-    return t === 1 ? CNC_COVER_ROAD : 0;
+    let cover = terrainDefAt(this.col, this.row).cncBonus || 0;
+    if (unitHasAnyWall(this)) cover = Math.max(cover, CNC_COVER_WALL);
+    return cover;
   }
   get movedHexes() {
     if (!this.turnStart) return 0;
@@ -536,6 +579,7 @@ function findFireEscapeHex(u) {
     const nb = axialToOffset(A.q + dq, A.r + dr);
     if (nb.col < 0 || nb.col >= game.mapCols || nb.row < 0 || nb.row >= game.mapRows) continue;
     if (game.units.some(o => o.alive && o.col === nb.col && o.row === nb.row)) continue;
+    if (!isTerrainPassable(nb.col, nb.row)) continue;
     let score = isInFireZone(nb.col, nb.row) ? 0 : 100;   // 能一步出火最优
     const B = offsetToAxial(nb.col, nb.row);
     for (const [dq2, dr2] of HEX_DIRS) {                   // 周围有几个安全格，越靠边越好
@@ -879,8 +923,17 @@ function buildMedicTemplate(squad, side) {
 
 function findSpawnHex(side) {
   const edgeCols = side === 'blue' ? [0, 1, 2] : [game.mapCols-1, game.mapCols-2, game.mapCols-3];
-  for (const c of edgeCols) for (let r = 0; r < game.mapRows; r++) {
-    if (!game.units.some(u => u.alive && u.col === c && u.row === r) && TERRAIN[c][r] !== 1) return { col: c, row: r };
+  // 优先选非道路的可通行格；实在没有才退到道路格。深水永远不能作为增援出生点
+  for (const avoidRoad of [true, false]) {
+    for (const c of edgeCols) for (let r = 0; r < game.mapRows; r++) {
+      if (game.units.some(u => u.alive && u.col === c && u.row === r)) continue;
+      if (!isTerrainPassable(c, r)) continue;
+      if (avoidRoad && terrainAt(c, r) === TERRAIN_ROAD) continue;
+      return { col: c, row: r };
+    }
+  }
+  for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) {
+    if (!game.units.some(u => u.alive && u.col === c && u.row === r) && isTerrainPassable(c, r)) return { col: c, row: r };
   }
   return { col: side === 'blue' ? 0 : game.mapCols - 1, row: 10 };
 }
@@ -937,6 +990,7 @@ function findNearestCover(from) {
   for (let c = 0; c < game.mapCols; c++) for (let r = 0; r < game.mapRows; r++) {
     let hasAny = false;
     for (let i = 0; i < 6; i++) if (hasWallAt(c, r, i)) { hasAny = true; break; }
+    if (!hasAny && terrainDefAt(c, r).coverMult < 1) hasAny = true;
     if (!hasAny) continue;
     const d = hexDistance({col:from.col, row:from.row}, {col:c, row:r});
     if (d < bestD) {
@@ -955,6 +1009,7 @@ function findBestAdjacentStep(u, goal) {
     const nb = axialToOffset(A.q + dq, A.r + dr);
     if (nb.col < 0 || nb.col >= game.mapCols || nb.row < 0 || nb.row >= game.mapRows) continue;
     if (game.units.some(o => o.alive && o.col === nb.col && o.row === nb.row)) continue;
+    if (!isTerrainPassable(nb.col, nb.row)) continue;   // 深水不可通行
     const d = hexDistance({ col: nb.col, row: nb.row }, goal);
     if (isInFireZone(nb.col, nb.row)) {           // 宁可绕路，也别踩进火里
       if (d < fallbackD) { fallbackD = d; fallback = nb; }
