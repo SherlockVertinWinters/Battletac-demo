@@ -6,12 +6,16 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: #0f172a; color: #e2e8f0; font-family: system-ui, sans-serif; display: flex; justify-content: center; padding: 16px; }
-  #app { display: flex; gap: 16px; }
+  #app { display: grid; grid-template-columns: 780px 320px; gap: 16px; align-items: start; }
   canvas { background: #1e293b; border-radius: 8px; cursor: pointer; }
-  #side { width: 320px; display: flex; flex-direction: column; gap: 12px; max-height: 660px; }
+  canvas { grid-column: 1; grid-row: 1; }
+  #side { grid-column: 2; grid-row: 1; width: 320px; height: 600px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
   #info, #legend, #logbox, #status { background: #1e293b; border-radius: 8px; padding: 12px; }
-  #side > #info, #side > #legend, #side > #status { flex-shrink: 0; }
-  #logbox { flex: 1; overflow-y: auto; min-height: 120px; max-height: 240px; }
+  #side > #status, #side > button { flex-shrink: 0; }
+  #side > #info { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  #bottomDeck { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+  #logbox { min-width: 0; overflow-y: auto; min-height: 120px; max-height: 240px; }
+  #bottomDeck #legend { align-self: start; }
   #logbox div { font-size: 12px; line-height: 1.5; padding: 3px 0; border-bottom: 1px solid #334155; }
   h3 { font-size: 12px; color: #94a3b8; margin-bottom: 8px; letter-spacing: 1px; }
   button { background: #3b82f6; color: white; border: none; padding: 10px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; }
@@ -155,6 +159,12 @@
   <div id="side">
     <div id="status"><h3>战场状态</h3><div id="statusInfo" style="font-size:12px;">无待命增援</div></div>
     <div id="info"><h3>单位信息</h3><div id="unitInfo" class="stat">点击己方单位选择</div></div>
+    <button id="endTurn">结束回合</button>
+    <button id="helpBtn">❓ 新手教程</button>
+    <button id="backToMenu" style="background:#475569;">返回主菜单</button>
+  </div>
+  <div id="bottomDeck">
+    <div id="logbox"><h3>战斗日志</h3><div id="logContent"></div></div>
     <details id="legend">
       <summary>兵种图例</summary>
       <div class="legend-body">
@@ -182,10 +192,6 @@
         <div class="legend-row"><span class="sym" style="color:#dc2626;">✕</span> 火力待落点</div>
       </div>
     </details>
-    <button id="endTurn">结束回合</button>
-    <button id="helpBtn">❓ 新手教程</button>
-    <button id="backToMenu" style="background:#475569;">返回主菜单</button>
-    <div id="logbox"><h3>战斗日志</h3><div id="logContent"></div></div>
   </div>
 </div>
 
