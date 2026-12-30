@@ -53,7 +53,20 @@ canvas.addEventListener('click', e => {
     } else { log('无效的治疗目标'); game.pendingAction = null; game.highlights = []; render(); return; }
   }
   if (game.selected) {
-    if (game.selected.isBroken) { log(`${game.selected.name} 处于崩溃，无法控制`); return; }
+    if (game.selected.isBroken) {
+      const broken = game.selected;
+      game.selected = null; game.highlights = []; game.pendingAction = null;
+      game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null;
+      game.groundFireMode = false; game.markMode = false;
+      if (clicked && clicked.side === 'blue' && !clicked.isBroken) {
+        // 崩溃单位只能查看，不能锁死选区；可以直接切到另一名可控制的蓝方单位。
+        game.selected = clicked;
+        updateHighlights();
+      } else {
+        log(`${broken.name} 处于崩溃，无法控制`);
+      }
+      render(); return;
+    }
     if (game.groundFireMode) {
       if (!game.selected.canFire) { log(`${game.selected.name} 无法射击`); game.groundFireMode = false; render(); return; }
       if (game.selected.hasFired) { log(`${game.selected.name} 本回合已行动`); game.groundFireMode = false; render(); return; }
@@ -97,7 +110,11 @@ canvas.addEventListener('click', e => {
     }
     game.selected = null; game.highlights = []; game.pendingAction = null; game.throwMode = false; game.callArmorMode = false; game.callArmorVehicle = null; game.groundFireMode = false; game.markMode = false; render();
   } else {
-    if (clicked && clicked.side === 'blue') { game.selected = clicked; updateHighlights(); render(); }
+    if (clicked && clicked.side === 'blue') {
+      game.selected = clicked; updateHighlights();
+      if (clicked.isBroken) log(`${clicked.name} 处于崩溃，仅可查看，无法控制`);
+      render();
+    }
   }
 });
 
