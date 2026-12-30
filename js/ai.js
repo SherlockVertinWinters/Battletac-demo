@@ -35,7 +35,7 @@ function aiAdvanceToward(u, goal, maxSteps, stopDist = 1) {
     if (hexDistance({col:u.col,row:u.row}, goal) <= stopDist) break;
     const st = findBestAdjacentStep(u, goal);
     if (!st) break;
-    // 进入废墟 / 泥地 / 浅水要额外消耗 1 点移动力；预算不够就停在原地
+    // 泥地 / 浅水额外消耗 1 点移动力；废墟不额外消耗（残墙所在格要能正常进入）
     const cost = 1 + terrainMovePenaltyAt(st.col, st.row);
     if (cost > budget) break;
     u.col = st.col; u.row = st.row; u.hasMoved = true; moved++;

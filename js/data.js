@@ -121,7 +121,7 @@ const TERRAIN_TYPES = {
     passable: true, fill: '#938358', stroke: '#6e6242'
   },
   [TERRAIN_RUINS]: {
-    name: '废墟', cncBonus: 0.20, coverMult: 0.75, movePenalty: 1, moveBonus: 0,
+    name: '废墟', cncBonus: 0.20, coverMult: 0.75, movePenalty: 0, moveBonus: 0,
     passable: true, fill: '#5f5040', stroke: '#bcae94'
   },
   [TERRAIN_MUD]: {

@@ -141,7 +141,7 @@ function canUnitMoveToHex(u, hex) {
   if (!isTerrainPassable(hex.col, hex.row)) return false;
   const d = hexDistance({ col: u.col, row: u.row }, hex);
   if (d <= 0 || d > u.effectiveMoveRange) return false;
-  // 进入废墟 / 泥地 / 浅水要额外消耗 1 点移动力；深水不可进入
+  // 泥地 / 浅水要额外消耗 1 点移动力；废墟与残墙一格共用，不加移动惩罚，方便进到墙后
   if (d + terrainMovePenaltyAt(hex.col, hex.row) > u.effectiveMoveRange) return false;
   return true;
 }
